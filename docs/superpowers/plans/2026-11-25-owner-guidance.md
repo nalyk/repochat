@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Status (2026-12-02):** built. Delivery through the server instructions is superseded by [`2026-12-02-guidance-delivery.md`](2026-12-02-guidance-delivery.md): the segment moved to `repo_overview`'s description.
+
 **Goal:** Let the owner promote one reviewed root AGENTS.md / CLAUDE.md text to standing guidance that the MCP server delivers in its instructions. The guidance is bound to one tunnel and one repository, and the guard invalidates it conservatively.
 
 **Architecture:** A new package, `internal/guidance`, holds:

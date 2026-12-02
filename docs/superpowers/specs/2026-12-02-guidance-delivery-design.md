@@ -1,6 +1,6 @@
 # Owner guidance through the repo_overview description: design
 
-Project: [`nalyk/repochat`](https://github.com/nalyk/repochat) · 2026-12-02 · status: **approved by the owner (variant A, 2 December 2026); to be built; experimental until the protocol passes**
+Project: [`nalyk/repochat`](https://github.com/nalyk/repochat) · 2026-12-02 · status: **approved by the owner (variant A, 2 December 2026); built on 2026-12-02; experimental until revision 2 of the protocol passes**
 
 This revises section 4 (Delivery) of [`2026-11-25-owner-guidance-design.md`](2026-11-25-owner-guidance-design.md). Everything else in that design stays: review with `repochat trust`, binding, tunnel assignment, storage, the guard, drift and the threat model. Anything marked "my call" is the author's; the owner delegated the decisions ("make them yourself").
 
@@ -98,7 +98,9 @@ A latched guard refuses `tools/list` with a JSON-RPC internal error whose text i
 
 ### 5. Other clients
 
-Any client that shows tool descriptions gets the segment. sunpeak, a secondary and unverified source, reports that Claude Code cuts each tool description at 2 KB. A segment cut by a client loses its end line; repochat cannot prevent that, and the README says so. repochat is built for ChatGPT, where the whole segment was measured as visible.
+Guidance belongs to a tunnel: `repochat mcp` serves it only when it runs with that tunnel's id (under `tunnel-client`, or with `CONTROL_PLANE_TUNNEL_ID` set by hand). A client configured with `repochat mcp-config` has no tunnel and gets no guidance. (Corrected while building: an earlier draft said any client that shows tool descriptions gets the segment.)
+
+A client given the tunnel's id gets the same description. sunpeak, a secondary and unverified source, reports that Claude Code cuts each tool description at 2 KB. A segment cut by a client loses its end line; repochat cannot prevent that, and the README says so. repochat is built for ChatGPT, where the whole segment was measured as visible.
 
 ## Acceptance
 
