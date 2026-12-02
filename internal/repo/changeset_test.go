@@ -601,15 +601,15 @@ func TestGofmtDifferenceIsAWarning(t *testing.T) {
 }
 
 // A file moved to a name the syntax gate checks is refused without the
-// parser quoting a line that holds a masked value, or any line of a file
-// that is not text.
+// parser quoting any line of a file that is not text. A text file that holds
+// a masked value cannot be moved at all, and the refusal does not quote it.
 func TestMovedFileSyntaxErrorShowsNoMaskedText(t *testing.T) {
 	c := newChangeFixture(t, map[string]string{
 		"notes.txt": "aws_key = \"" + fakeAWSKey + "\"\n",
 		"plain.txt": "zzz\n",
 		"bin.dat":   "q\x00\n",
 	}, Options{})
-	ce := c.refuse(t, "the parser's message is not shown", Change{Op: "move", Path: "notes.txt", ToPath: "notes.json"})
+	ce := c.refuse(t, "line 1 holds a value you were not shown", Change{Op: "move", Path: "notes.txt", ToPath: "notes.json"})
 	mustNotContain(t, ce.Error(), "'a'", "AKIA")
 	c.refuse(t, "the parser's message is not shown", Change{Op: "move", Path: "bin.dat", ToPath: "bin.json"})
 	c.refuse(t, "line 1: invalid character 'z'", Change{Op: "move", Path: "plain.txt", ToPath: "plain.json"})
@@ -1153,4 +1153,28 @@ func TestFormatOfAFormattedFileIsRefused(t *testing.T) {
 	if got := afterOf(t, plan, "x.go"); got != "package x\n\nfunc f() {}\n\nfunc g() {}\n" {
 		t.Errorf("after %q", got)
 	}
+}
+
+// A file holding a value the model was not shown cannot be removed or moved
+// through a change set: removing it would delete the value, and moving it
+// would carry the value somewhere the owner did not choose. Lines around the
+// value can still be edited, binary files can still be moved, and with
+// --no-redact nothing is locked.
+func TestFilesHoldingMaskedValuesCannotBeRemovedOrMoved(t *testing.T) {
+	content := "a\n" + "aws_key = \"" + fakeAWSKey + "\"\n" + "b\n"
+	c := newChangeFixture(t, map[string]string{"s.txt": content, "plain.txt": "p\n", "bin.dat": "a\x00b\n"}, Options{})
+	const want = "line 2 holds a value you were not shown"
+	ce := c.refuse(t, want, Change{Op: "remove", Path: "s.txt", FileTag: c.tag(t, "s.txt")})
+	mustNotContain(t, ce.Error(), "AKIA")
+	c.refuse(t, want, Change{Op: "move", Path: "s.txt", ToPath: "t.txt"})
+	c.refuse(t, want, Change{Op: "move", Path: "s.txt", ToPath: "t.txt"}, Change{Op: "insert", Path: "s.txt", At: "end", Text: "c"})
+	c.refuse(t, want, Change{Op: "remove", Path: "plain.txt", FileTag: c.tag(t, "plain.txt")}, Change{Op: "remove", Path: "s.txt", FileTag: c.tag(t, "s.txt")})
+
+	c.accept(t, Change{Op: "insert", Path: "s.txt", At: "end", Text: "c"})
+	c.accept(t, Change{Op: "remove", Path: "plain.txt", FileTag: c.tag(t, "plain.txt")})
+	c.accept(t, Change{Op: "move", Path: "bin.dat", ToPath: "b2.dat"})
+
+	c2 := newChangeFixture(t, map[string]string{"s.txt": content}, Options{NoRedact: true})
+	c2.accept(t, Change{Op: "remove", Path: "s.txt", FileTag: c2.tag(t, "s.txt")})
+	c2.accept(t, Change{Op: "move", Path: "s.txt", ToPath: "t.txt"})
 }

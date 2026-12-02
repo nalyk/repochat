@@ -745,6 +745,9 @@ func (r *Repo) planChanges(ctx context.Context, changes []Change) (*Plan, error)
 			if tag := fileTagOf(key, src.shown); tag != c.FileTag {
 				return nil, refusal(p, "file_tag %s does not match the file as it is now: it changed since you read it. Read it again before removing it", c.FileTag)
 			}
+			if err := r.refuseLockedWhole(ctx, p, src.data, "removing the file would delete it: the owner has to remove the file by hand"); err != nil {
+				return nil, err
+			}
 			add(PlannedFile{Path: p, Before: src.data})
 			plan.Removed += len(src.shown)
 			sections = append(sections, diffSection{key: p, text: removeDiff(p, src.shown)})
@@ -753,6 +756,9 @@ func (r *Repo) planChanges(ctx context.Context, changes []Change) (*Plan, error)
 			to := p
 			if isWhole { // a move
 				to = c.ToPath
+				if err := r.refuseLockedWhole(ctx, p, src.data, "a file that holds one cannot be moved through a change set: the owner has to move it by hand"); err != nil {
+					return nil, err
+				}
 			}
 			fi, formatted := w.formats[p]
 			if idx := w.edits[p]; formatted {
@@ -1432,6 +1438,30 @@ func goMessage(msg string) string {
 // hideAll, as a key of a lockedAfter map, withholds the parser's message
 // for every line.
 const hideAll = -1
+
+// refuseLockedWhole refuses removing or moving a whole file that holds a value
+// the model was not shown: removing it would delete the value, and moving it
+// would carry the value to a place the owner did not choose. Content that is
+// not UTF-8 text is never masked, so it is not refused here.
+func (r *Repo) refuseLockedWhole(ctx context.Context, p string, data []byte, why string) error {
+	locked, err := r.lockedLines(ctx, data)
+	if err != nil {
+		return err
+	}
+	if locked[hideAll] {
+		return nil
+	}
+	first := -1
+	for i := range locked {
+		if first < 0 || i < first {
+			first = i
+		}
+	}
+	if first < 0 {
+		return nil
+	}
+	return refusal(p, "line %d holds a value you were not shown; %s", first+1, why)
+}
 
 // lockedLines marks the lines of content that hold a value the model was
 // not shown; for content that is not UTF-8 text, all of them (hideAll).

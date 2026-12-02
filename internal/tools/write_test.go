@@ -420,19 +420,19 @@ func TestApplyNeedsExactlyOneOfChangesAndPlan(t *testing.T) {
 }
 
 func TestProposeDiffIsMaskedAndBudgeted(t *testing.T) {
+	// A file holding a masked value cannot be removed (see the repo tests), so
+	// the long diff comes from lines added at the end, after the masked line,
+	// which the diff shows first, as context.
 	secret := "ghp_" + strings.Repeat("A1b2C3d4", 5)
-	var big strings.Builder
-	big.WriteString("token = \"" + secret + "\"\n")
+	var lines strings.Builder
 	for i := 0; i < 3000; i++ {
-		fmt.Fprintf(&big, "line %d of a file that is long enough to exceed the budget\n", i)
+		fmt.Fprintf(&lines, "line %d of a change that is long enough to exceed the budget\n", i)
 	}
 	opts := repo.Options{MaxOutputBytes: repo.MinOutput}
-	f := newWriteFixture(t, opts, map[string]string{"big.txt": big.String(), "notes.txt": "hello\n"})
+	f := newWriteFixture(t, opts, map[string]string{"big.txt": "token = \"" + secret + "\"\nend\n", "notes.txt": "hello\n"})
 	f.must(t, "start_session", map[string]any{})
-	_, m := f.must(t, "read_file", map[string]any{"path": "big.txt", "max_lines": 5})
-	tag, _ := m["file_tag"].(string)
 	res, err := f.tools["propose_changes"].Handler(bg, mustArgs(t, f.tools["propose_changes"], map[string]any{
-		"changes": changesJSON(t, map[string]string{"op": "remove", "path": "big.txt", "file_tag": tag}),
+		"changes": changesJSON(t, map[string]string{"op": "insert", "path": "big.txt", "at": "end", "text": lines.String()}),
 	}))
 	if err != nil {
 		t.Fatal(err)
