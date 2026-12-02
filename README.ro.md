@@ -100,7 +100,7 @@ Există un design pentru un singur plugin care servește mai multe repository-ur
 
 ## Modul de scriere (experimental)
 
-Modul de scriere este oprit implicit. Fără `--write`, repochat servește cele 13 instrumente doar-citire descrise mai jos și nimic din secțiunea asta nu se aplică. Modul de scriere trece testele automate, iar un prim test de scriere din contul ChatGPT al proprietarului a reușit pe 25 noiembrie 2026; o sarcină cap-coadă măsurată nu a fost încă rulată.
+Modul de scriere este oprit implicit. Fără `--write`, repochat servește cele 13 instrumente doar-citire descrise mai jos și nimic din secțiunea asta nu se aplică. Modul de scriere trece testele automate, iar un prim test de scriere din contul ChatGPT al proprietarului a reușit pe 25 noiembrie 2026; o sarcină cap-coadă măsurată nu a fost încă rulată. Protocolul ei, cu praguri fixate dinainte, este [`docs/edit-loop-test.md`](docs/edit-loop-test.md).
 
 ```bash
 repochat --write                    # partajează și lasă ChatGPT să modifice fișiere într-o sesiune

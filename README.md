@@ -100,7 +100,7 @@ A design for one plugin serving several repositories exists in [`docs/superpower
 
 ## Write mode (experimental)
 
-Write mode is off by default. Without `--write`, repochat serves the 13 read-only tools described below and nothing in this section applies. Write mode passes its automated tests, and a first write test from the owner's ChatGPT account succeeded on 25 November 2026; a measured end-to-end task has not been run yet.
+Write mode is off by default. Without `--write`, repochat serves the 13 read-only tools described below and nothing in this section applies. Write mode passes its automated tests, and a first write test from the owner's ChatGPT account succeeded on 25 November 2026; a measured end-to-end task has not been run yet. Its protocol, with thresholds fixed in advance, is [`docs/edit-loop-test.md`](docs/edit-loop-test.md).
 
 ```bash
 repochat --write                    # share, and let ChatGPT edit files in a session
