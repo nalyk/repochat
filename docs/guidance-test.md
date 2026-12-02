@@ -1,6 +1,6 @@
 # Owner guidance: the real-session protocol
 
-Owner guidance (`repochat trust`) is **experimental** until this protocol passes in a real ChatGPT session, against the fixed thresholds below. Nothing here has been run yet. Design: [`docs/superpowers/specs/2026-11-25-owner-guidance-design.md`](superpowers/specs/2026-11-25-owner-guidance-design.md), section 7.
+Owner guidance (`repochat trust`) is **experimental** until this protocol passes in a real ChatGPT session, against the fixed thresholds below. First run, 2 December 2026: the "rule first" cell failed 0 of 3, so the feature stays experimental ([results](design/guidance-results-2026-12-02.md)). Design: [`docs/superpowers/specs/2026-11-25-owner-guidance-design.md`](superpowers/specs/2026-11-25-owner-guidance-design.md), section 7.
 
 The thresholds are fixed before the first trial and are not changed after seeing results:
 
