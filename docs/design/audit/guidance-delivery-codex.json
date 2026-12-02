@@ -1,0 +1,21 @@
+{
+  "findings": [],
+  "tried_and_held": [
+    "Reviewed 1a83245..91ebe74. No confirmed in-scope defect; conclusions below are from source inspection unless explicitly marked executed.",
+    "1: tools/list checks the guard before accessing the catalogue, independent of cursors and protocol era. Invalid requests return errors without descriptions. initialize and server/discover retain guards; other methods and notifications have no catalogue access.",
+    "2: No-record delivery returns no options or guard. Both modes therefore retain the same static instructions and catalogue as a server without a tunnel, for either era.",
+    "3: Display marker rejection, SafeName, SanitizeLine and the token framing remain intact. The description cap uses Go string length in bytes and refuses overflow. Launcher and child call the same delivery helper with the same static description.",
+    "4: The description option is consumed only when constructing repo_overview metadata. Handlers neither return it nor update it from results, arguments or session content.",
+    "5: Executed source checks measured instruction heads at 405 and 470 code points, with the required rules in order. WriteInstructions is byte-identical to the parent of 8f9bf1d; withholding, masking, pagination and read-only safety clauses remain.",
+    "6: Reviewed README.md, README.ro.md, CHANGELOG.md and protocol section 8, including the added hostile prompts. Delivery, guard behavior and experimental status match the implementation. Revision 2 retains revision 1's counts and thresholds."
+  ],
+  "suspicions": [
+    "1, timing caveat: internal/mcp/server.go process, handleBatch and writeLoop do not recheck previously admitted listings before transmission. A tools/list response can wait behind a batch's tool call or in the output queue while another check latches the guard, then transmit the old segment. Reproduction not executed: negotiate 2025-03-26, submit a batch containing tools/list and a slow tool call, revoke guidance, trigger invalidation with another request, then let the batch complete. I did not classify this as a finding because the design explicitly allows admitted calls to finish; a literal prohibition on all post-latch transmission would require stronger handling."
+  ],
+  "tests_run": [
+    "Attempted GOCACHE=/tmp/gocache-rvg go test ./...; it stopped before compilation: mkdir /tmp/gocache-rvg: read-only file system. No Go tests or executable reproductions completed.",
+    "Executed Python read-only source assertions for instruction lengths/order, preserved safety clauses, unchanged WriteInstructions, guarded catalogue access and shared launcher/child delivery.",
+    "Inspected existing guidance, catalogue, MCP guard and CLI integration tests.",
+    "Checked the existing binary's build metadata: it predates the revision, so it was not used to validate current behavior. No repository files were modified."
+  ]
+}
