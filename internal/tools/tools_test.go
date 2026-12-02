@@ -477,7 +477,7 @@ func TestOverviewShowsDriftOnlyWithAGuard(t *testing.T) {
 	if got, _, _ := call(t, quiet, "repo_overview", map[string]any{}); got != base {
 		t.Errorf("an empty note changed the overview:\n%s", got)
 	}
-	line := "Owner guidance: from AGENTS.md, reviewed 2026-11-25; changed (the reviewed version is in the instructions)"
+	line := "Owner guidance: from AGENTS.md, reviewed 2026-11-25; changed (the reviewed version is in this tool's description)"
 	loud := pick(New(r, WithOverviewNote(func(context.Context) string { return line })))
 	got, meta, err := call(t, loud, "repo_overview", map[string]any{})
 	if err != nil {
@@ -488,5 +488,51 @@ func TestOverviewShowsDriftOnlyWithAGuard(t *testing.T) {
 	}
 	if meta["tool"] != "repo_overview" {
 		t.Errorf("meta: %v", meta)
+	}
+}
+
+// WithOverviewDescription replaces repo_overview's description, and nothing
+// else, in read and write mode; an empty one changes nothing.
+func TestOverviewDescriptionOption(t *testing.T) {
+	_, r, _ := fixture(t, repo.Options{})
+	wf := newWriteFixture(t, repo.Options{}, nil)
+	const d = "Start here.\n\nOWNER GUIDANCE test"
+	for _, c := range []struct {
+		name       string
+		plain, opt []mcp.Tool
+	}{
+		{"read", New(r), New(r, WithOverviewDescription(d))},
+		{"read empty", New(r), New(r, WithOverviewDescription(""))},
+		{"write", NewWrite(wf.owner, wf.s), NewWrite(wf.owner, wf.s, WithOverviewDescription(d))},
+	} {
+		if len(c.plain) != len(c.opt) {
+			t.Fatalf("%s: %d tools vs %d", c.name, len(c.plain), len(c.opt))
+		}
+		seen := 0
+		for i := range c.plain {
+			a, b := mcp.ToolJSON(c.plain[i]), mcp.ToolJSON(c.opt[i])
+			if c.plain[i].Name == "repo_overview" {
+				seen++
+				if a["description"] != OverviewDescription {
+					t.Errorf("%s: the static description is %q", c.name, a["description"])
+				}
+				want := d
+				if c.name == "read empty" {
+					want = OverviewDescription
+				}
+				if b["description"] != want {
+					t.Errorf("%s: repo_overview's description is %q", c.name, b["description"])
+				}
+				b["description"] = a["description"]
+			}
+			ja, _ := json.Marshal(a)
+			jb, _ := json.Marshal(b)
+			if string(ja) != string(jb) {
+				t.Errorf("%s: %s changed:\n%s\n%s", c.name, c.plain[i].Name, ja, jb)
+			}
+		}
+		if seen != 1 {
+			t.Errorf("%s: repo_overview listed %d times", c.name, seen)
+		}
 	}
 }

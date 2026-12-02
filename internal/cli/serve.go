@@ -120,18 +120,17 @@ func cmdMCP(c *console, args []string) int {
 
 	sink := newEventSink(c, &s, r)
 	defer sink.close()
-	base := baseInstructions(s.Write)
 	var gd *delivered
 	if guidanceKey != "" {
 		var err error
-		if gd, err = deliverGuidance(ctx, r, guidanceKey, base, stderrLogf(c.errw)); err != nil {
+		if gd, err = deliverGuidance(ctx, r, guidanceKey, stderrLogf(c.errw)); err != nil {
 			fmt.Fprintln(c.errw, "repochat:", repo.Sanitize(err.Error()))
 			return 1
 		}
 	}
 	var opts []tools.Option
 	if gd != nil {
-		opts = append(opts, tools.WithOverviewNote(gd.note))
+		opts = append(opts, tools.WithOverviewDescription(gd.overview), tools.WithOverviewNote(gd.note))
 	}
 	srv := newServer(r, opts...)
 	if s.Write {
@@ -158,7 +157,6 @@ func cmdMCP(c *console, args []string) int {
 	srv.Logf = stderrLogf(c.errw)
 	srv.OnEvent = sink.handle
 	if gd != nil {
-		srv.Instructions = gd.instructions
 		srv.Guard = gd.guard
 	}
 
@@ -170,25 +168,27 @@ func cmdMCP(c *console, args []string) int {
 	return 0
 }
 
-// delivered is what a stored guidance record adds to the server: its
-// instructions, the guard that refuses every call once the guidance no longer
-// holds, and the drift line for repo_overview.
+// delivered is what a stored guidance record adds to the server:
+// repo_overview's description with the guidance segment, the guard that
+// refuses every call and every guidance-bearing response once the guidance no
+// longer holds, and the drift line for repo_overview. The instructions stay
+// as they are.
 type delivered struct {
-	instructions string
-	guard        func(context.Context, string) error
-	note         func(context.Context) string
+	overview string
+	guard    func(context.Context, string) error
+	note     func(context.Context) string
 }
 
 // deliverGuidance prepares the owner's reviewed guidance for key, if there is
-// any, on top of the instructions base. With no guidance state, or no record
+// any, as repo_overview's description. With no guidance state, or no record
 // for the key, it returns nil and the server is left exactly as it was. An
 // error means the process must not serve.
-func deliverGuidance(ctx context.Context, r *repo.Repo, key, base string, logf func(string, ...any)) (*delivered, error) {
+func deliverGuidance(ctx context.Context, r *repo.Repo, key string, logf func(string, ...any)) (*delivered, error) {
 	store, err := openAssignments(r.Root)
 	if err != nil || store == nil {
 		return nil, err
 	}
-	instr, g, err := guidance.Deliver(ctx, store, key, r.Name, base, r)
+	desc, g, err := guidance.Deliver(ctx, store, key, r.Name, tools.OverviewDescription, r)
 	if err != nil || g == nil {
 		return nil, err
 	}
@@ -196,8 +196,8 @@ func deliverGuidance(ctx context.Context, r *repo.Repo, key, base string, logf f
 	started := g.Started()
 	var once sync.Once
 	return &delivered{
-		instructions: instr,
-		guard:        func(ctx context.Context, _ string) error { return g.Check(ctx) },
+		overview: desc,
+		guard:    func(ctx context.Context, _ string) error { return g.Check(ctx) },
 		note: func(ctx context.Context) string {
 			line, state := guidance.OverviewLine(ctx, r, &started)
 			if state != guidance.DriftUnchanged {

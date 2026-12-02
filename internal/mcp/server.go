@@ -115,9 +115,10 @@ type Server struct {
 	Logf    func(format string, args ...any)
 
 	// Guard, when set, is asked before every tools/call and before the
-	// initialize and server/discover responses, which carry Instructions.
+	// responses that may carry owner guidance: tools/list (the tool
+	// descriptions) and initialize and server/discover (Instructions).
 	// An error refuses that request with its text: a tool call gets an
-	// isError result, the other two a JSON-RPC internal error. A nil Guard
+	// isError result, the others a JSON-RPC internal error. A nil Guard
 	// changes nothing.
 	Guard func(ctx context.Context, method string) error
 
@@ -618,6 +619,9 @@ func (s *Server) process(ctx context.Context, raw []byte) outcome {
 			"cacheScope":        "private",
 		})}
 	case "tools/list":
+		if err := s.guard(ctx, method); err != nil {
+			return outcome{resp: errResp(req.ID, codeInternal, err.Error(), nil)}
+		}
 		s.emit(Event{Kind: "list", Client: s.clientOr(client), Protocol: protocol})
 		res := map[string]any{"tools": s.listed}
 		if modern {

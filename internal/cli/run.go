@@ -243,7 +243,7 @@ func (l *launcher) run(ctx context.Context) (int, error) {
 	// guidance (load, budget, exposure of the source), without serving: a
 	// share that would withhold the source refuses here, with the reason,
 	// rather than in a child whose stderr nobody may read. It only reads.
-	if _, err := deliverGuidance(ctx, l.r, guidance.Key(creds.TunnelID), baseInstructions(l.o.Write), func(string, ...any) {}); err != nil {
+	if _, err := deliverGuidance(ctx, l.r, guidance.Key(creds.TunnelID), func(string, ...any) {}); err != nil {
 		return 1, fmt.Errorf("the owner guidance for this tunnel cannot be served: %s", repo.Sanitize(err.Error()))
 	}
 

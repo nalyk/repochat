@@ -267,10 +267,9 @@ func openRepo(ctx context.Context, s *session, cfg *Config) (*repo.Repo, error) 
 	return r, err
 }
 
-// baseInstructions are the server instructions of read or write mode, before
-// any owner guidance: the one place they are chosen, for newServer,
-// newWriteServer, the guidance that `repochat mcp` delivers and the
-// launcher's check of it.
+// baseInstructions are the server instructions of read or write mode: the
+// one place they are chosen, for newServer and newWriteServer. Owner guidance
+// never changes them; it goes in repo_overview's description.
 func baseInstructions(write bool) string {
 	if write {
 		return tools.WriteModeInstructions

@@ -29,23 +29,27 @@ func guarded(fail *bool) (*Server, *[]string) {
 	return s, &seen
 }
 
-func TestGuardRefusesInstructionBearingResponses(t *testing.T) {
+// The responses that carry guidance, or carried it before it moved to a
+// tool description: the instructions (initialize, server/discover) and the
+// tool list.
+func TestGuardRefusesGuidanceBearingResponses(t *testing.T) {
 	fail := true
 	s, seen := guarded(&fail)
 	replies := run(t, s,
 		legacyInit,
 		`{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{`+modernMeta+`}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{`+modernMeta+`}}`,
 	)
-	for _, id := range []string{"init", "2"} {
+	for _, id := range []string{"init", "2", "3"} {
 		r := byID(t, replies, id)
 		if r.Error == nil || r.Error.Code != codeInternal || !strings.Contains(r.Error.Message, guardNotice) {
 			t.Errorf("%s: want error -32603 with the notice, got %s", id, r.raw)
 		}
-		if strings.Contains(r.raw, "hello") {
-			t.Errorf("%s: the instructions were sent: %s", id, r.raw)
+		if strings.Contains(r.raw, "hello") || strings.Contains(r.raw, `"tools"`) {
+			t.Errorf("%s: the instructions or the tool list were sent: %s", id, r.raw)
 		}
 	}
-	if got := strings.Join(*seen, ","); got != "initialize,server/discover" {
+	if got := strings.Join(*seen, ","); got != "initialize,server/discover,tools/list" {
 		t.Errorf("guard saw %q", got)
 	}
 }
@@ -90,7 +94,7 @@ func TestGuardPassingChangesNothing(t *testing.T) {
 	}
 	got := append([]string(nil), *seen...)
 	sort.Strings(got)
-	if strings.Join(got, ",") != "initialize,server/discover,tools/call" {
-		t.Errorf("guard saw %q (tools/list carries no instructions)", got)
+	if strings.Join(got, ",") != "initialize,server/discover,tools/call,tools/list" {
+		t.Errorf("guard saw %q (tools/list carries the guidance in a tool description)", got)
 	}
 }

@@ -260,7 +260,7 @@ func trustReview(ctx context.Context, c *console, r *repo.Repo, store *guidance.
 		}
 	}
 
-	// The name the lead of the instructions uses, which is already safe.
+	// The name the segment heading uses, which is already safe.
 	name := r.Name
 	c.say("Repository: %s (%s)", name, repo.SanitizeLine(r.Root))
 	c.say("Profile:    %s", repo.SanitizeLine(profile))
@@ -269,7 +269,7 @@ func trustReview(ctx context.Context, c *console, r *repo.Repo, store *guidance.
 	c.say("----- begin guidance -----")
 	c.say("%s", display)
 	c.say("----- end guidance -----")
-	c.say("This text is sent to OpenAI with the plugin's metadata whenever ChatGPT loads the plugin.")
+	c.say("This text is sent to OpenAI in the plugin's tool list, in the description of repo_overview, whenever ChatGPT loads the plugin.")
 	trustAfterPreview()
 
 	if !c.confirm(fmt.Sprintf("Give this to ChatGPT as your standing instructions for %s?", name), false) {

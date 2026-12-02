@@ -85,7 +85,7 @@ func TestTrustStoresTheBytesItShowed(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errs)
 	}
-	wantIn(t, errs, "Repository: project ("+e.repo+")", "Profile:    default", "Tunnel:     "+maskID(testTunnel)+", not yet assigned", "Use tabs.", "This text is sent to OpenAI with the plugin's metadata whenever ChatGPT loads the plugin.",
+	wantIn(t, errs, "Repository: project ("+e.repo+")", "Profile:    default", "Tunnel:     "+maskID(testTunnel)+", not yet assigned", "Use tabs.", "This text is sent to OpenAI in the plugin's tool list, in the description of repo_overview, whenever ChatGPT loads the plugin.",
 		"Restart repochat, press Refresh tools in ChatGPT, and start a new conversation.")
 	rec := e.stored(t)
 	if rec == nil {

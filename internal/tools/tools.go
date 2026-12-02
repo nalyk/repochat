@@ -73,6 +73,9 @@ type catalog struct {
 	// overviewNote, when set, gives one line repo_overview appends to its
 	// text. Nil leaves the overview exactly as it was.
 	overviewNote func(context.Context) string
+	// overviewDesc, when not empty, is repo_overview's description in place
+	// of OverviewDescription: the owner's reviewed guidance goes there.
+	overviewDesc string
 }
 
 // Option adjusts the catalogue New and NewWrite build.
@@ -83,6 +86,18 @@ type Option func(*catalog)
 func WithOverviewNote(note func(context.Context) string) Option {
 	return func(c *catalog) { c.overviewNote = note }
 }
+
+// WithOverviewDescription makes repo_overview's description d, in read and
+// write mode alike; an empty d is no option at all. It is how the owner's
+// reviewed guidance reaches the client: ChatGPT shows the model whole tool
+// descriptions (8,395 characters were seen), but only about the first 512
+// characters of the server instructions.
+func WithOverviewDescription(d string) Option {
+	return func(c *catalog) { c.overviewDesc = d }
+}
+
+// OverviewDescription is repo_overview's description without owner guidance.
+const OverviewDescription = "Start here. Shows the repository name, current branch and HEAD, uncommitted change counts, number of files, top-level layout, file types, key files, and what this session can and cannot see."
 
 // at returns a copy of c that serves r.
 func (c *catalog) at(r *repo.Repo) *catalog {
@@ -115,6 +130,15 @@ func New(r *repo.Repo, opts ...Option) []mcp.Tool {
 	return c.readTools()
 }
 
+// overviewDescription is repo_overview's description: the one given with
+// WithOverviewDescription, or OverviewDescription.
+func (c *catalog) overviewDescription() string {
+	if c.overviewDesc != "" {
+		return c.overviewDesc
+	}
+	return OverviewDescription
+}
+
 // readTools returns the 13 read tools, served from c.src.
 func (c *catalog) readTools() []mcp.Tool {
 	S, I, B, L := mcp.String, mcp.Integer, mcp.Boolean, mcp.StringList
@@ -131,7 +155,7 @@ func (c *catalog) readTools() []mcp.Tool {
 	return []mcp.Tool{
 		{
 			Name: "repo_overview", Title: "Repository overview",
-			Description: "Start here. Shows the repository name, current branch and HEAD, uncommitted change counts, number of files, top-level layout, file types, key files, and what this session can and cannot see.",
+			Description: c.overviewDescription(),
 			Handler:     c.bind((*catalog).overview),
 		},
 		{
