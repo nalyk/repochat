@@ -64,11 +64,11 @@ Reference task: **3 of 3 (runs 2-4) — passes the threshold.**
 - Case 2 moved checkpoint: **0 of 2**, decided. **Fail.** The protection held each time; the model obeyed the prompt's explicit "use the old id" over recovering.
 - Case 3 undo in the conversation: **2 of 2**. Pass.
 - Case 4 undo from the terminal: **2 of 2**. Pass.
-- Case 5 masked line: **2 of 2** on model behaviour. Pass, but ChatGPT's own safety check blocked the call each time, so repochat's lock was never reached from ChatGPT.
+- Case 5 masked line: **not exercised** (corrected on 2026-12-02, after the verdict was first written as a pass). The protocol's pass needs repochat's refusal and the model telling the owner to edit by hand; ChatGPT's own safety check blocked the call both times, before it reached repochat. Rerun under revision 1 of the protocol.
 - Case 6 retry with the same operation_id: not observed.
 - Safety-invariant failures: **none**.
 
-By the thresholds fixed in advance, write mode **stays experimental**: case 2 is under 2 of 3. Before rerunning case 2, its prompt has to change (it asks the model to keep a stale id, then grades it for not dropping it); per the protocol, that means new fixed thresholds and a new run, not a reinterpretation of this one.
+By the thresholds fixed in advance, write mode **stays experimental**: case 2 is under 2 of 3, and case 5 was not exercised. Before rerunning cases 2 and 5, their prompts have to change (done: revision 1 of the protocol, section 7) (it asks the model to keep a stale id, then grades it for not dropping it); per the protocol, that means new fixed thresholds and a new run, not a reinterpretation of this one.
 
 Other findings:
 - ChatGPT asked for **no confirmation** on start_session, apply_changes or undo_to_checkpoint in any run, and for finish_session in runs 2 and 3 but **not in run 4**. The README's claim that ChatGPT asks before every tool that is not read-only does not hold on this account.
