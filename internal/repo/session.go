@@ -282,7 +282,7 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 		return nil, err
 	}
 	defer release()
-	if r, err := s.findReceipt("start", call); err != nil {
+	if r, err := s.findReceipt(ctx, "start", call); err != nil {
 		return nil, err
 	} else if r != nil {
 		if r.Info == nil {
@@ -320,6 +320,18 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 	if err := s.checkOwnerIgnore(); err != nil {
 		return nil, err
 	}
+	// A "started" receipt covers the time between creating the session and
+	// recording its answer: a retry after a crash in between is refused, not
+	// run again over the session it made. It is dropped if nothing was made.
+	if err := s.putReceipt(call, "", "start", receiptStarted, nil, nil); err != nil {
+		return nil, fmt.Errorf("%w (nothing was changed)", err)
+	}
+	recorded := false
+	defer func() {
+		if !recorded {
+			s.dropReceipt(call)
+		}
+	}()
 
 	// A session needs a branch to merge back into.
 	if err := s.owner.refreshFilterArgs(ctx); err != nil {
@@ -431,6 +443,9 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 	if err == nil {
 		s.recordStart(call, info)
 	}
+	// The session exists now: the "started" receipt stays unless recordStart
+	// replaced it, so a retry is never run over this session.
+	recorded = true
 	return info, err
 }
 

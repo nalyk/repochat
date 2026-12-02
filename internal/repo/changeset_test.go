@@ -1178,3 +1178,20 @@ func TestFilesHoldingMaskedValuesCannotBeRemovedOrMoved(t *testing.T) {
 	c2.accept(t, Change{Op: "remove", Path: "s.txt", FileTag: c2.tag(t, "s.txt")})
 	c2.accept(t, Change{Op: "move", Path: "s.txt", ToPath: "t.txt"})
 }
+
+// read_file decodes UTF-16 and repairs invalid UTF-8 before masking, so a
+// value shown masked in such a file locks the file as a whole as well.
+func TestFilesShownDecodedWithMaskedValuesCannotBeMoved(t *testing.T) {
+	u := []byte{0xFF, 0xFE}
+	for _, r := range "x\naws_key = \"" + fakeAWSKey + "\"\n" {
+		u = append(u, byte(r), 0)
+	}
+	bad := "x\xff\naws_key = \"" + fakeAWSKey + "\"\n"
+	c := newChangeFixture(t, map[string]string{"u16.txt": string(u), "bad.txt": bad, "bin.dat": "a\x00b\n"}, Options{})
+	const want = "line 2 holds a value you were not shown"
+	for _, p := range []string{"u16.txt", "bad.txt"} {
+		ce := c.refuse(t, want, Change{Op: "move", Path: p, ToPath: p + ".2"})
+		mustNotContain(t, ce.Error(), "AKIA")
+	}
+	c.accept(t, Change{Op: "move", Path: "bin.dat", ToPath: "b2.dat"})
+}

@@ -296,7 +296,7 @@ func (s *Sessions) UndoToCall(ctx context.Context, call Call, id string) (*Appli
 	if err != nil {
 		return nil, err
 	}
-	if applied, err := s.replayOperation(ctx, rec, chain, call); applied != nil || err != nil {
+	if applied, err := s.replayOperation(ctx, rec, chain, call, "undo"); applied != nil || err != nil {
 		return applied, err
 	}
 	if err := checkExpectedPlain(head, call.Expect); err != nil {
@@ -326,6 +326,7 @@ func (s *Sessions) UndoToCall(ctx context.Context, call Call, id string) (*Appli
 		if err != nil {
 			return nil, err
 		}
+		s.reserveNoop(call, rec.ID, "undo")
 		return &Applied{Checkpoint: *cp, Fresh: "[nothing to restore: the files are already those of this checkpoint]\n"}, nil
 	}
 	if target == head {

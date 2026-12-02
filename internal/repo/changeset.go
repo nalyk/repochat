@@ -1441,30 +1441,29 @@ const hideAll = -1
 
 // refuseLockedWhole refuses removing or moving a whole file that holds a value
 // the model was not shown: removing it would delete the value, and moving it
-// would carry the value to a place the owner did not choose. Content that is
-// not UTF-8 text is never masked, so it is not refused here.
+// would carry the value to a place the owner did not choose. It looks at the
+// lines as read_file shows them, UTF-16 decoded and invalid UTF-8 repaired, so
+// every value the model saw masked counts; a binary file, or UTF-16 too large
+// to show, shows nothing and is not refused here.
 func (r *Repo) refuseLockedWhole(ctx context.Context, p string, data []byte, why string) error {
-	locked, err := r.lockedLines(ctx, data)
-	if err != nil {
-		return err
-	}
-	if locked[hideAll] {
+	if r.Opts.NoRedact {
 		return nil
 	}
-	first := -1
-	for i := range locked {
-		if first < 0 || i < first {
-			first = i
+	shown, err := r.shownLines(ctx, data)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil // binary, or UTF-16 too large: nothing was shown
+	}
+	for i, l := range shown {
+		if l.Locked {
+			return refusal(p, "line %d holds a value you were not shown; %s", i+1, why)
 		}
 	}
-	if first < 0 {
-		return nil
-	}
-	return refusal(p, "line %d holds a value you were not shown; %s", first+1, why)
+	return nil
 }
 
-// lockedLines marks the lines of content that hold a value the model was
-// not shown; for content that is not UTF-8 text, all of them (hideAll).
 func (r *Repo) lockedLines(ctx context.Context, content []byte) (map[int]bool, error) {
 	if hasUTF16BOM(content) || bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
 		return map[int]bool{hideAll: true}, nil

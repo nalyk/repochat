@@ -1,0 +1,12 @@
+You are an adversarial reviewer of a Go program (standard library only) in the current directory. It serves a local git repository to a language model through MCP; `--write` enables a write mode. A first adversarial review of write mode was done at commit 6dfec89 (docs/design/audit/write-mode-codex.md) and its findings fixed. Since then the "edit-loop hardening" was added; review ONLY what changed since 6dfec89 in write mode: `git diff 6dfec89..HEAD -- internal/repo internal/tools internal/cli` (ignore guidance-related code: internal/guidance, trust.go, assignment.go). Design: docs/superpowers/specs/2026-11-19-write-mode-edits-design.md and docs/superpowers/specs/2026-11-25-cli-parity-design.md.
+
+New features: operation_id (idempotent retries via a commit trailer, receipts in operations.json for start/finish/abandon), expected_checkpoint on mutating tools, the `format` change-set op (gofmt via go/format), `repochat session diff` and `repochat session undo` CLI commands, finish_session naming the revision it merges, and refusal to remove/move a file holding a masked value.
+
+The caller is a language model that may be steered by hostile repository text; repository content and git config are untrusted; the owner is not watching. Try to break, by reading code and running the existing tests (use GOCACHE=/tmp/gocache-rv; you may build the binary and fixtures under /tmp):
+1. A retry with the same operation_id never applies twice, and a reused id with different arguments is refused; receipts cannot be forged or cross sessions to make a call report success it did not have.
+2. expected_checkpoint refusals change nothing; finish_session merges exactly the revision it names or nothing.
+3. `format` never alters or reveals a masked line, never runs repository-configured programs, and is applied atomically with the rest of the change set.
+4. `session diff` and `session undo` never run repository-configured programs (diff drivers, textconv, pagers, external diff), never write outside the session, and undo cannot target a commit outside the session or cross an update.
+5. No tool result, error or diff reveals a masked value; a file holding a masked value cannot be removed or moved, including through combined ops (move+edit, remove+create, format+move).
+6. operations.json / session.json tampering cannot write or delete outside the session directory.
+For every finding give guarantee, file, function, a concrete reproduction and the effect. Do not report style. List what you tried and could not break, and weaker suspicions separately.

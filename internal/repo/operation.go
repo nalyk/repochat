@@ -85,13 +85,27 @@ func movedReason(head, expect string) string {
 // written), other arguments are refused. It returns nil, nil when the call
 // has no operation id or the id is new. chain is the session's checkpoints,
 // newest first, and the lock is held.
-func (s *Sessions) replayOperation(ctx context.Context, rec *sessionRecord, chain []string, call Call) (*Applied, error) {
+func (s *Sessions) replayOperation(ctx context.Context, rec *sessionRecord, chain []string, call Call, tool string) (*Applied, error) {
 	if call.Op == "" {
 		return nil, nil
 	}
 	cp, digest, found, err := s.findOperation(ctx, rec, chain, call.Op)
-	if err != nil || !found {
+	if err != nil {
 		return nil, err
+	}
+	if !found {
+		rs, err := s.readReceipts()
+		if err != nil {
+			return nil, fmt.Errorf("%w (nothing was changed)", err)
+		}
+		// A receipt of this tool, digest and session is an undo or update that
+		// had nothing to do: it is run again. Any other receipt is another call.
+		if slices.ContainsFunc(rs, func(r receipt) bool {
+			return r.ID == call.Op && !(r.Tool == tool && r.Digest == call.Digest && r.Session == rec.ID)
+		}) {
+			return nil, refusal("", "operation_id %s was already used for a different call; choose a new id (nothing was changed)", call.Op)
+		}
+		return nil, nil
 	}
 	if digest != call.Digest {
 		return nil, refusal("", "operation_id %s was already used for a different call; choose a new id (nothing was changed)", call.Op)
@@ -190,9 +204,14 @@ func (s *Sessions) readReceipts() ([]receipt, error) {
 // nil, nil when the call has no operation id or the id is new; the lock is
 // held. The same id with another digest or tool is refused, and so is an id
 // whose finish began merging without reporting.
-func (s *Sessions) findReceipt(tool string, call Call) (*receipt, error) {
+func (s *Sessions) findReceipt(ctx context.Context, tool string, call Call) (*receipt, error) {
 	if call.Op == "" {
 		return nil, nil
+	}
+	if used, err := s.opOnOpenSession(ctx, call.Op); err != nil {
+		return nil, fmt.Errorf("%w (nothing was changed)", err)
+	} else if used {
+		return nil, fmt.Errorf("operation_id %s was already used for a different call; choose a new id (nothing was changed)", call.Op)
 	}
 	rs, err := s.readReceipts()
 	if err != nil {
@@ -207,11 +226,47 @@ func (s *Sessions) findReceipt(tool string, call Call) (*receipt, error) {
 			return nil, fmt.Errorf("operation_id %s was already used for a different call; choose a new id (nothing was changed)", call.Op)
 		}
 		if r.State != receiptDone {
-			return nil, fmt.Errorf("the %s_session call with this operation_id began merging and did not report its outcome; the owner can check with `repochat session` and `git log` (nothing was run)", tool)
+			what := "began merging"
+			if tool == "start" {
+				what = "began starting a session"
+			}
+			return nil, fmt.Errorf("the %s_session call with this operation_id %s and did not report its outcome; the owner can check with `repochat session` and `git log` (nothing was run)", tool, what)
 		}
 		return r, nil
 	}
 	return nil, nil
+}
+
+// reserveNoop records the operation id of an undo or update that had nothing
+// to do, so that the id cannot be used again for another call. A receipt
+// that cannot be written is a notice: nothing was changed either way.
+func (s *Sessions) reserveNoop(call Call, session, tool string) {
+	if err := s.putReceipt(call, session, tool, receiptDone, nil, nil); err != nil {
+		s.notify("The operation_id of a call that changed nothing was not recorded: " + err.Error())
+	}
+}
+
+// opOnOpenSession reports whether a checkpoint of the open session carries
+// operation id op. It reads the branch through the owner's repository, so it
+// works before the workspace is opened; the lock is held.
+func (s *Sessions) opOnOpenSession(ctx context.Context, op string) (bool, error) {
+	rec, err := s.readRecord()
+	if err != nil || rec == nil {
+		return false, nil // no session, or one start or abandon may replace
+	}
+	out, code, err := s.owner.gitText(ctx, "log", "--first-parent", "--no-color", "--format=%B%x1e", "refs/heads/"+rec.Branch, "^"+rec.Base, "--")
+	if err != nil {
+		return false, err
+	}
+	if code != 0 {
+		return false, nil // the branch is gone: nothing carries the id
+	}
+	for _, msg := range strings.Split(out, "\x1e") {
+		if _, _, o, _ := checkpointKind(strings.TrimLeft(msg, "\n")); o == op {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // checkReceiptSession refuses to answer call from r while a session other

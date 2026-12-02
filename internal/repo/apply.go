@@ -211,7 +211,7 @@ func (s *Sessions) ApplyCall(ctx context.Context, call Call, planID string, chan
 	if err != nil {
 		return nil, err
 	}
-	if applied, err := s.replayOperation(ctx, rec, chain, call); applied != nil || err != nil {
+	if applied, err := s.replayOperation(ctx, rec, chain, call, "apply"); applied != nil || err != nil {
 		return applied, err
 	}
 	// Looked up only now: ensure drops the plans made before the workspace

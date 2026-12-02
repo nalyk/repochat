@@ -212,7 +212,7 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 	if err != nil {
 		return nil, err
 	}
-	if applied, err := s.replayOperation(ctx, rec, chain, call); applied != nil || err != nil {
+	if applied, err := s.replayOperation(ctx, rec, chain, call, "update"); applied != nil || err != nil {
 		return applied, err
 	}
 	if err := checkExpectedPlain(head, call.Expect); err != nil {
@@ -239,6 +239,7 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 		if err != nil {
 			return nil, err
 		}
+		s.reserveNoop(call, rec.ID, "update")
 		return &Applied{Checkpoint: *cp, Fresh: fmt.Sprintf("[nothing to merge: the session already contains every commit of %s]\n", rec.StartBranch)}, nil
 	}
 
@@ -653,7 +654,7 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 	}
 	defer release()
 	// A retry is answered before anything else, session or none.
-	if r, err := s.findReceipt("finish", call); err != nil {
+	if r, err := s.findReceipt(ctx, "finish", call); err != nil {
 		return nil, err
 	} else if r != nil {
 		if r.Finished == nil {
@@ -1267,7 +1268,7 @@ func (s *Sessions) AbandonCall(ctx context.Context, call Call, deleteBranch bool
 		return false, err
 	}
 	defer release()
-	if r, err := s.findReceipt("abandon", call); err != nil {
+	if r, err := s.findReceipt(ctx, "abandon", call); err != nil {
 		return false, err
 	} else if r != nil {
 		open, err := s.openSessionID()

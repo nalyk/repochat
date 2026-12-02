@@ -1112,3 +1112,83 @@ func TestFinishRecordsTheBranchBeforeTheMerge(t *testing.T) {
 		}
 	}
 }
+
+// An operation id names one call, whichever tool made it: the ids that
+// checkpoints carry and the ids that receipts record are one namespace.
+func TestOperationIDIsRefusedAcrossTools(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n"}, nil)
+	if _, err := createC(c, opCall("shared-op-0001", "d1d1d1d1d1d1d1d1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.s.AbandonCall(bg, opCall("shared-op-0001", "b1b1b1b1b1b1b1b1"), false); err == nil || !strings.Contains(err.Error(), "different call") {
+		t.Fatalf("abandon with an apply's id: %v; want a refusal naming a different call", err)
+	}
+	if _, err := c.s.FinishCall(bg, opCall("shared-op-0001", "c1c1c1c1c1c1c1c1"), false, ""); err == nil || !strings.Contains(err.Error(), "different call") {
+		t.Fatalf("finish with an apply's id: %v; want a refusal naming a different call", err)
+	}
+	if _, err := c.s.StartCall(bg, opCall("shared-op-0002", "a1a1a1a1a1a1a1a1"), false); err != nil {
+		t.Fatal(err)
+	}
+	head := c.head(t)
+	_, err := c.s.ApplyCall(bg, opCall("shared-op-0002", "d2d2d2d2d2d2d2d2"), "", []Change{{Op: "create", Path: "d.txt", Text: "D"}}, "D")
+	if err == nil || !strings.Contains(err.Error(), "different call") {
+		t.Fatalf("apply with a start's id: %v; want a refusal naming a different call", err)
+	}
+	if c.head(t) != head {
+		t.Error("the refused apply changed the session")
+	}
+}
+
+// An undo that had nothing to do still reserves its operation id: the same id
+// with other arguments is refused, the same call runs again.
+func TestNoopUndoReservesItsOperationID(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n"}, nil)
+	if _, err := createC(c, Call{}); err != nil {
+		t.Fatal(err)
+	}
+	head := c.head(t)
+	call := opCall("undo-noop-0001", "e1e1e1e1e1e1e1e1")
+	if _, err := c.s.UndoToCall(bg, call, head); err != nil {
+		t.Fatalf("no-op undo: %v", err)
+	}
+	if _, err := c.s.UndoToCall(bg, opCall("undo-noop-0001", "e2e2e2e2e2e2e2e2"), head[:12]); err == nil || !strings.Contains(err.Error(), "different call") {
+		t.Fatalf("reuse with other arguments: %v; want a refusal naming a different call", err)
+	}
+	if _, err := c.s.ApplyCall(bg, opCall("undo-noop-0001", "d9d9d9d9d9d9d9d9"), "", []Change{{Op: "create", Path: "d.txt", Text: "D"}}, "D"); err == nil || !strings.Contains(err.Error(), "different call") {
+		t.Fatalf("apply with the undo's id: %v", err)
+	}
+	if _, err := c.s.UndoToCall(bg, call, head); err != nil {
+		t.Fatalf("the same call again: %v", err)
+	}
+}
+
+// A fresh start that made its session but did not record its answer leaves a
+// "started" receipt, and a retry is refused rather than run over the session.
+func TestFreshStartRetryAfterACrashIsRefused(t *testing.T) {
+	f := newSessionFixture(t, nil)
+	s, _ := f.start(t, Options{})
+	call := opCall("fresh-crash-0001", "a2a2a2a2a2a2a2a2")
+	if err := s.putReceipt(call, "", "start", receiptStarted, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartCall(bg, call, true); err == nil || !strings.Contains(err.Error(), "did not report") {
+		t.Fatalf("retry: %v; want a refusal", err)
+	}
+	// A fresh start that fails before making anything leaves no receipt.
+	rs := readReceipts(t, s)
+	for _, r := range rs {
+		if r.ID == "fresh-ok-0001" {
+			t.Fatal("unexpected")
+		}
+	}
+	call2 := opCall("fresh-ok-0001", "a3a3a3a3a3a3a3a3")
+	info, err := s.StartCall(bg, call2, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range readReceipts(t, s) {
+		if r.ID == "fresh-ok-0001" && (r.State != receiptDone || r.Session != info.ID) {
+			t.Errorf("receipt %+v", r)
+		}
+	}
+}
