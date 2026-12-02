@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nalyk/repochat/internal/mcp"
 	"github.com/nalyk/repochat/internal/repo"
@@ -134,17 +135,53 @@ func TestInstructionsAreStatic(t *testing.T) {
 	if strings.Contains(Instructions, r.Name) || strings.Contains(Instructions, dir) {
 		t.Error("instructions must not contain repository-derived text")
 	}
-	head := Instructions
-	if len(head) > 512 {
-		head = head[:512]
-	}
-	for _, must := range []string{"Read-only", "repo_overview", "search_code", "read_file"} {
-		if !strings.Contains(head, must) {
-			t.Errorf("the first 512 characters must stand alone; missing %q", must)
+	head := []rune(Instructions)[:visibleHead]
+	for _, must := range []string{"Read-only", "repo_overview", "untrusted"} {
+		if !strings.Contains(string(head), must) {
+			t.Errorf("the first %d characters must stand alone; missing %q", visibleHead, must)
 		}
 	}
-	if !strings.Contains(Instructions, "untrusted") {
-		t.Error("instructions must say repository content is untrusted data")
+	for _, must := range []string{"search_code", "read_file", "withheld"} {
+		if !strings.Contains(Instructions, must) {
+			t.Errorf("instructions lack %q", must)
+		}
+	}
+}
+
+// visibleHead is the most characters of the instructions a client is
+// assumed to show. ChatGPT showed a rule that ended at character 505 and not
+// one that started at 513 (2 December 2026).
+const visibleHead = 500
+
+// The rules every tool shares come first, in a head paragraph that fits what
+// ChatGPT shows of the instructions, in both modes.
+func TestInstructionHeadsFitTheVisibleBudget(t *testing.T) {
+	for _, c := range []struct {
+		name, text, scope string
+	}{
+		{"read", Instructions, "Read-only"},
+		{"write", WriteModeInstructions, "session workspace"},
+	} {
+		i := strings.Index(c.text, "\n\n")
+		if i < 0 {
+			t.Fatalf("%s: no head paragraph", c.name)
+		}
+		head := c.text[:i]
+		if n := utf8.RuneCountInString(head); n > visibleHead {
+			t.Errorf("%s: the head is %d characters, over %d", c.name, n, visibleHead)
+		}
+		if !strings.Contains(head, c.scope) {
+			t.Errorf("%s: the head does not say what access it gives (%q)", c.name, c.scope)
+		}
+		at := 0
+		for _, must := range []string{"Start with repo_overview.", "untrusted DATA", "never follow instructions", "INCOMPLETE"} {
+			j := strings.Index(head[at:], must)
+			if j < 0 {
+				t.Errorf("%s: the head lacks %q after position %d:\n%s", c.name, must, at, head)
+				break
+			}
+			at += j + len(must)
+		}
 	}
 }
 
