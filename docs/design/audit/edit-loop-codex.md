@@ -28,7 +28,7 @@ Reviewer: Codex CLI 0.167.0, read-only, reasoning effort high. Scope: `git diff 
 - Where: internal/repo/operation.go:247, putReceipt
 - Reproduction: Call start_session with fresh=true and operation_id="fresh-original-01", producing session B. Make 64 successful start_session calls with fresh=false and distinct IDs, all resuming B. Retry the original fresh=true call with its original ID and arguments.
 - Effect: The original receipt has been evicted. Its retry removes B's workspace and starts session C instead of replaying or refusing. The documented 64-receipt implementation limit contradicts the unqualified never-applies-twice guarantee.
-- Disposition: **Not fixed: documented limit.** Receipts keep the newest 64 "done" entries ("started" ones are never evicted). A retry after 64 newer receipt-bearing calls is not recognised. The guarantee is now stated with this limit in the CLI-parity design (item 2) and the README.
+- Disposition: **Not fixed: documented limit (corrected in the verification round, below).** Receipts keep the newest 64 "done" entries ("started" ones are never evicted). A retry after 64 newer receipt-bearing calls is not recognised. The guarantee is now stated with this limit in the CLI-parity design (item 2) and the README.
 
 ## 5. 1: Successful no-op calls do not reserve their operation IDs. (medium)
 
@@ -56,7 +56,7 @@ Reviewer: Codex CLI 0.167.0, read-only, reasoning effort high. Scope: `git diff 
 - Where: internal/repo/finish.go:1317, AbandonCall
 - Reproduction: Create a second linked worktree checking out the session branch using git worktree add --force. Call abandon_session with delete_branch=true and an operation ID. Workspace removal succeeds, branch deletion fails, and the call returns an error. Retry the identical call while the second worktree still holds the branch.
 - Effect: The first call nevertheless records a done receipt without its deletion failure. The retry returns success/replayed although the requested branch deletion remains undone. The existing TestAbandonWithBranchDeletionFailureStillLeavesAReceipt explicitly expects this behavior.
-- Disposition: **Not fixed: low.** After an abandon whose workspace was removed but whose branch deletion failed, a retry reports success; the session is closed either way and the branch is listed by `git branch`. Recorded.
+- Disposition: **Fixed in the verification round (below).** After an abandon whose workspace was removed but whose branch deletion failed, a retry reports success; the session is closed either way and the branch is listed by `git branch`. Recorded.
 
 ## Could not break (as reported)
 
@@ -72,3 +72,13 @@ Reviewer: Codex CLI 0.167.0, read-only, reasoning effort high. Scope: `git diff 
 
 - Concurrent Git configuration changes remain a possible check/use race: checkMergeOptions examines configuration before the merge process reloads it. Installing branch mergeOptions=--squash after the final check may restore owner-checkout modification without landing the revision. Not executed.
 - Checkpoint mutations re-read the session head inside checkpoint rather than carrying the head checked against expected_checkpoint. An external Git commit between those reads may allow a mutation against a later generation. Not reproduced; repochat-to-repochat calls are serialized.
+
+## Verification round (Codex, same day)
+
+Codex checked 78e8f09 by reading it (its sandbox could not create a Go build cache, so it ran no test). It accepted findings 1, 3, 6 and 7 as dispositioned, and found the rest incomplete:
+
+- 2: the namespace check read history through a 64 KiB output bound that truncates silently. Now read with the 64 MiB bound findOperation uses, which fails rather than truncates.
+- 4: the limit counted "started" receipts, so pending starts shortened the window and could evict the receipt just written. Now the newest 64 "done" receipts are kept, "started" ones do not count, and the receipt just written is never evicted. Test: TestTheNewestDoneReceiptIsKept; TestStartedReceiptsAreNeverEvicted updated to 65.
+- 5: an identical retry of a no-op undo or update ran again and could act on later changes. It is now replayed as the no-op it was. A no-op whose receipt cannot be written fails, which changes nothing. TestNoopUndoReservesItsOperationID covers an intervening change.
+- 8: an abandon whose branch deletion failed now records the failure in its receipt, and a retry reports it again. TestAbandonWithBranchDeletionFailureStillLeavesAReceipt updated accordingly.
+- 7: the README now says that a refused call still applies the owner's current withholding rules, like every call.

@@ -753,7 +753,7 @@ func TestStartedReceiptsAreNeverEvicted(t *testing.T) {
 		}
 	}
 	rs := readReceipts(t, s)
-	if len(rs) != 64 || rs[0].ID != "fin-keepme01" || rs[0].State != receiptStarted {
+	if len(rs) != 65 || rs[0].ID != "fin-keepme01" || rs[0].State != receiptStarted {
 		t.Errorf("%d receipts, first %+v", len(rs), rs[0])
 	}
 }
@@ -786,8 +786,9 @@ func TestAbandonWithBranchDeletionFailureStillLeavesAReceipt(t *testing.T) {
 	if rs := readReceipts(t, c.s); len(rs) != 1 || rs[0].State != "done" {
 		t.Errorf("receipts: %+v", rs)
 	}
-	if replayed, err := c.s.AbandonCall(bg, call, true); err != nil || !replayed {
-		t.Errorf("retry: %v, %v", replayed, err)
+	// The retry reports the same failure, not a success.
+	if replayed, err := c.s.AbandonCall(bg, call, true); !replayed || err == nil || !strings.Contains(err.Error(), "branch was not deleted") {
+		t.Errorf("retry: %v, %v; want the failure reported again", replayed, err)
 	}
 }
 
@@ -1157,8 +1158,39 @@ func TestNoopUndoReservesItsOperationID(t *testing.T) {
 	if _, err := c.s.ApplyCall(bg, opCall("undo-noop-0001", "d9d9d9d9d9d9d9d9"), "", []Change{{Op: "create", Path: "d.txt", Text: "D"}}, "D"); err == nil || !strings.Contains(err.Error(), "different call") {
 		t.Fatalf("apply with the undo's id: %v", err)
 	}
-	if _, err := c.s.UndoToCall(bg, call, head); err != nil {
-		t.Fatalf("the same call again: %v", err)
+	// The same call after another change reports the earlier no-op and does
+	// not act on the change made since.
+	if _, err := c.s.ApplyCall(bg, Call{}, "", []Change{{Op: "create", Path: "e.txt", Text: "E"}}, "E"); err != nil {
+		t.Fatal(err)
+	}
+	after := c.head(t)
+	again, err := c.s.UndoToCall(bg, call, head)
+	if err != nil || !again.Replayed {
+		t.Fatalf("the same call again: %+v, %v; want a replay", again, err)
+	}
+	if c.head(t) != after {
+		t.Error("the replayed no-op undo acted")
+	}
+}
+
+// A receipt just written is never the one evicted, whatever "started" ones
+// fill the file.
+func TestTheNewestDoneReceiptIsKept(t *testing.T) {
+	f := newSessionFixture(t, nil)
+	s := f.sessions(t, Options{})
+	for i := 0; i < 70; i++ {
+		if err := s.putReceipt(opCall(fmt.Sprintf("fin-%04d-x", i), "f1f1f1f1f1f1f1f1"), "s1", "finish", receiptStarted, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 66; i++ {
+		if err := s.putReceipt(opCall(fmt.Sprintf("aban-%04d", i), "b1b1b1b1b1b1b1b1"), "s1", "abandon", receiptDone, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rs := readReceipts(t, s)
+	if len(rs) != 70+64 || rs[len(rs)-1].ID != "aban-0065" {
+		t.Errorf("%d receipts, newest %s", len(rs), rs[len(rs)-1].ID)
 	}
 }
 

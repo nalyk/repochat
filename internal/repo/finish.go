@@ -239,7 +239,9 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 		if err != nil {
 			return nil, err
 		}
-		s.reserveNoop(call, rec.ID, "update")
+		if err := s.reserveNoop(call, rec.ID, "update"); err != nil {
+			return nil, err
+		}
 		return &Applied{Checkpoint: *cp, Fresh: fmt.Sprintf("[nothing to merge: the session already contains every commit of %s]\n", rec.StartBranch)}, nil
 	}
 
@@ -1278,6 +1280,9 @@ func (s *Sessions) AbandonCall(ctx context.Context, call Call, deleteBranch bool
 		if err := checkReceiptSession(r, call, open, false); err != nil {
 			return false, err
 		}
+		if r.Error != "" {
+			return true, errors.New(r.Error + " (this call was already made; nothing was done again)")
+		}
 		return true, nil
 	}
 	rec, err := s.readRecord()
@@ -1314,11 +1319,19 @@ func (s *Sessions) AbandonCall(ctx context.Context, call Call, deleteBranch bool
 		return false, fmt.Errorf("the session workspace was removed, but its record could not be deleted: %v", pathErrCause(err))
 	}
 	// The session is closed from here on, whatever became of its branch.
-	if err := s.putReceipt(call, rec.ID, "abandon", receiptDone, nil, nil); err != nil {
+	var failure error
+	if berr != nil {
+		failure = fmt.Errorf("the session was abandoned, but its branch was not deleted. %v", berr)
+	}
+	failText := ""
+	if failure != nil {
+		failText = failure.Error()
+	}
+	if err := s.putReceiptErr(call, rec.ID, "abandon", receiptDone, nil, nil, failText); err != nil {
 		s.notify("The session was abandoned, but " + err.Error() + "; a retry of this call is not recognised.")
 	}
-	if berr != nil {
-		return false, fmt.Errorf("the session was abandoned, but its branch was not deleted. %v", berr)
+	if failure != nil {
+		return false, failure
 	}
 	return false, nil
 }

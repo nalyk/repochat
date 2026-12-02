@@ -98,11 +98,25 @@ func (s *Sessions) replayOperation(ctx context.Context, rec *sessionRecord, chai
 		if err != nil {
 			return nil, fmt.Errorf("%w (nothing was changed)", err)
 		}
-		// A receipt of this tool, digest and session is an undo or update that
-		// had nothing to do: it is run again. Any other receipt is another call.
-		if slices.ContainsFunc(rs, func(r receipt) bool {
-			return r.ID == call.Op && !(r.Tool == tool && r.Digest == call.Digest && r.Session == rec.ID)
-		}) {
+		i := slices.IndexFunc(rs, func(r receipt) bool { return r.ID == call.Op })
+		if i >= 0 && rs[i].Tool == tool && rs[i].Digest == call.Digest && rs[i].Session == rec.ID {
+			// An undo or update that had nothing to do: the retry reports that,
+			// and does not act on whatever happened since.
+			pol, err := s.policy(ctx, rec)
+			if err != nil {
+				return nil, err
+			}
+			parent := ""
+			if len(chain) > 1 {
+				parent = chain[1]
+			}
+			cp, err := s.reader().describeCheckpoint(ctx, pol, chain[0], parent)
+			if err != nil {
+				return nil, err
+			}
+			return &Applied{Checkpoint: *cp, Replayed: true, Fresh: "[this call was already made and had nothing to do; nothing was done again]\n"}, nil
+		}
+		if i >= 0 {
 			return nil, refusal("", "operation_id %s was already used for a different call; choose a new id (nothing was changed)", call.Op)
 		}
 		return nil, nil
@@ -175,6 +189,9 @@ type receipt struct {
 	Time     time.Time    `json:"time"`
 	Finished *Finished    `json:"finished,omitempty"`
 	Info     *SessionInfo `json:"info,omitempty"`
+	// Error is the failure a call that otherwise took effect reported; a
+	// retry reports it again.
+	Error string `json:"error,omitempty"`
 }
 
 // readReceipts returns the receipts, oldest first. A missing file gives none,
@@ -239,11 +256,12 @@ func (s *Sessions) findReceipt(ctx context.Context, tool string, call Call) (*re
 
 // reserveNoop records the operation id of an undo or update that had nothing
 // to do, so that the id cannot be used again for another call. A receipt
-// that cannot be written is a notice: nothing was changed either way.
-func (s *Sessions) reserveNoop(call Call, session, tool string) {
+// that cannot be written fails the call, which changed nothing.
+func (s *Sessions) reserveNoop(call Call, session, tool string) error {
 	if err := s.putReceipt(call, session, tool, receiptDone, nil, nil); err != nil {
-		s.notify("The operation_id of a call that changed nothing was not recorded: " + err.Error())
+		return fmt.Errorf("%w (nothing was changed)", err)
 	}
+	return nil
 }
 
 // opOnOpenSession reports whether a checkpoint of the open session carries
@@ -254,14 +272,21 @@ func (s *Sessions) opOnOpenSession(ctx context.Context, op string) (bool, error)
 	if err != nil || rec == nil {
 		return false, nil // no session, or one start or abandon may replace
 	}
-	out, code, err := s.owner.gitText(ctx, "log", "--first-parent", "--no-color", "--format=%B%x1e", "refs/heads/"+rec.Branch, "^"+rec.Base, "--")
+	ref := "refs/heads/" + rec.Branch
+	head, code, err := s.owner.gitText(ctx, "rev-parse", "--verify", "-q", ref+"^{commit}")
 	if err != nil {
 		return false, err
 	}
-	if code != 0 {
+	if code != 0 || !objectIDRe.MatchString(head) {
 		return false, nil // the branch is gone: nothing carries the id
 	}
-	for _, msg := range strings.Split(out, "\x1e") {
+	// The same 64 MiB bound as findOperation; git's output beyond it is an
+	// error, never a silently shorter history.
+	out, err := s.owner.git(ctx, 64<<20, "log", "--first-parent", "--no-color", "--format=%B%x1e", head, "^"+rec.Base, "--")
+	if err != nil {
+		return false, err
+	}
+	for _, msg := range strings.Split(string(out), "\x1e") {
 		if _, _, o, _ := checkpointKind(strings.TrimLeft(msg, "\n")); o == op {
 			return true, nil
 		}
@@ -300,6 +325,11 @@ func (s *Sessions) openSessionID() (string, error) {
 // replacing an earlier receipt of the same id and keeping the newest
 // maxReceipts. The lock is held.
 func (s *Sessions) putReceipt(call Call, session, tool, state string, fin *Finished, info *SessionInfo) error {
+	return s.putReceiptErr(call, session, tool, state, fin, info, "")
+}
+
+// putReceiptErr is putReceipt with the failure the call reported.
+func (s *Sessions) putReceiptErr(call Call, session, tool, state string, fin *Finished, info *SessionInfo, failure string) error {
 	if call.Op == "" {
 		return nil
 	}
@@ -308,11 +338,15 @@ func (s *Sessions) putReceipt(call Call, session, tool, state string, fin *Finis
 		return err
 	}
 	rs = slices.DeleteFunc(rs, func(r receipt) bool { return r.ID == call.Op })
-	rs = append(rs, receipt{ID: call.Op, Session: session, Tool: tool, Digest: call.Digest, State: state, Time: time.Now().UTC(), Finished: fin, Info: info})
-	// A "started" receipt is never evicted: it is what refuses a retry of a
-	// merge that may have run. The oldest "done" ones go first.
-	for len(rs) > maxReceipts {
-		i := slices.IndexFunc(rs, func(r receipt) bool { return r.State == receiptDone })
+	rs = append(rs, receipt{ID: call.Op, Session: session, Tool: tool, Digest: call.Digest, State: state, Time: time.Now().UTC(), Finished: fin, Info: info, Error: failure})
+	// The newest maxReceipts "done" receipts are kept, the one just written
+	// always among them. A "started" receipt is never evicted and does not
+	// count: it is what refuses a retry of a call that may have taken effect.
+	done := func() int {
+		return len(slices.DeleteFunc(slices.Clone(rs), func(r receipt) bool { return r.State != receiptDone }))
+	}
+	for done() > maxReceipts {
+		i := slices.IndexFunc(rs, func(r receipt) bool { return r.State == receiptDone && r.ID != call.Op })
 		if i < 0 {
 			break
 		}
