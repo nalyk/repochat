@@ -2,7 +2,7 @@
 
 [English](README.md) · Proiect: <https://github.com/nalyk/repochat>
 
-Discuți în ChatGPT despre repository-ul Git de pe calculatorul tău, fără să-l urci nicăieri și fără să deschizi vreun port. repochat este doar pentru citire: prin el nu se poate modifica nimic, decât dacă îl pornești cu `--write` ([modul de scriere](#modul-de-scriere-experimental), experimental și oprit implicit).
+Discuți în ChatGPT despre repository-ul Git de pe calculatorul tău, fără să-l urci nicăieri și fără să deschizi vreun port. repochat este doar pentru citire: prin el nu se poate modifica nimic, decât dacă îl pornești cu `--write` ([modul de scriere](#modul-de-scriere), experimental și oprit implicit).
 
 ```bash
 cd ~/projects/proiectul-meu
@@ -98,9 +98,9 @@ Cum se poartă o singură conversație cu două pluginuri care au aceleași nume
 
 Există un design pentru un singur plugin care servește mai multe repository-uri, în [`docs/superpowers/`](docs/superpowers/). Nimic din el nu este construit.
 
-## Modul de scriere (experimental)
+## Modul de scriere
 
-Modul de scriere este oprit implicit. Fără `--write`, repochat servește cele 13 instrumente doar-citire descrise mai jos și nimic din secțiunea asta nu se aplică. Modul de scriere trece testele automate, iar un prim test de scriere din contul ChatGPT al proprietarului a reușit pe 25 noiembrie 2026; o sarcină cap-coadă măsurată nu a fost încă rulată. Protocolul ei, cu praguri fixate dinainte, este [`docs/edit-loop-test.md`](docs/edit-loop-test.md).
+Modul de scriere este oprit implicit. Fără `--write`, repochat servește cele 13 instrumente doar-citire descrise mai jos și nimic din secțiunea asta nu se aplică. Modul de scriere a trecut pe 2 decembrie 2026 protocolul cap-coadă măsurat [`docs/edit-loop-test.md`](docs/edit-loop-test.md), cu praguri fixate dinainte ([rezultate](docs/design/edit-loop-results-2026-12-02.md)): sarcina de referință 3 din 3, fiecare caz de recuperare cel puțin 2 din 3, nicio încălcare a invarianților de siguranță. Trecerea e valabilă pentru contul, suprafața și modelul notate acolo (ChatGPT Plus, web, modelul implicit), nu pentru ChatGPT în general. Codul de după prima revizie adversarială a fost revizuit din nou în aceeași zi ([`docs/design/audit/edit-loop-codex.md`](docs/design/audit/edit-loop-codex.md)).
 
 ```bash
 repochat --write                    # partajează și lasă ChatGPT să modifice fișiere într-o sesiune
@@ -274,7 +274,7 @@ Pune tiparele între ghilimele și dă fiecăruia propriul `--deny` sau `--allow
 
 ## Instrumentele pe care le primește modelul
 
-Toate cele 13 sunt marcate `readOnlyHint`, deci ChatGPT nu cere confirmare la fiecare apel. Modul de scriere mai adaugă nouă, descrise la [modul de scriere](#modul-de-scriere-experimental).
+Toate cele 13 sunt marcate `readOnlyHint`, deci ChatGPT nu cere confirmare la fiecare apel. Modul de scriere mai adaugă nouă, descrise la [modul de scriere](#modul-de-scriere).
 
 | Instrument | Rol |
 |---|---|
@@ -291,7 +291,7 @@ Fiecare răspuns se termină cu o linie `@meta {json}`: dacă e complet, cursoru
 
 Ce garantează repochat, fiecare punct fiind acoperit de teste automate:
 
-- Fără `--write`, niciun instrument nu scrie. Niciun instrument nu execută comenzi arbitrare, iar modelul nu furnizează niciodată argumente brute pentru git. Ce adaugă modul de scriere e descris la [modul de scriere](#modul-de-scriere-experimental).
+- Fără `--write`, niciun instrument nu scrie. Niciun instrument nu execută comenzi arbitrare, iar modelul nu furnizează niciodată argumente brute pentru git. Ce adaugă modul de scriere e descris la [modul de scriere](#modul-de-scriere).
 - Un fișier este servit doar dacă git îl listează și politica îl admite. Symlink-urile nu sunt urmate niciodată, nici dacă un director este înlocuit cu unul în timpul accesului.
 - Un diff sau un commit care atinge doar fișiere reținute nu produce conținut. Git nu intră niciodată într-un submodul.
 - O revizie este un nume de ramură, tag sau commit, urmat cel mult de pași spre părinți. Formele care caută în mesajele commiturilor sunt refuzate, iar o revizie inexistentă și una neaccesibilă primesc același răspuns.

@@ -149,7 +149,7 @@ func cmdMCP(c *console, args []string) int {
 				fmt.Fprintln(c.errw, "repochat:", repo.Sanitize(err.Error()))
 				return 1
 			}
-			fmt.Fprintf(c.errw, "repochat: WRITE MODE (experimental): session %s, from %s @ %s\n",
+			fmt.Fprintf(c.errw, "repochat: WRITE MODE: session %s, from %s @ %s\n",
 				repo.SanitizeLine(info.Branch), repo.SanitizeLine(info.StartBranch), shortID(info.Base))
 			sink.session(note)
 		}

@@ -208,7 +208,7 @@ func TestBannerSaysWriteModeAndNamesTheBranch(t *testing.T) {
 	base := gitOut(t, e.repo, "rev-parse", "HEAD")[:7]
 	waitFor(t, "the banner", func() bool { return strings.Contains(errb.String(), "merging") })
 	banner := errb.String()
-	wantIn(t, banner, "· WRITE MODE (experimental)",
+	wantIn(t, banner, "· WRITE MODE",
 		"from main @ "+base+" · 0 checkpoint(s)",
 		"  audience    whoever can use this plugin in ChatGPT can read these files and change them in the session workspace while repochat runs",
 		"  merging     nothing reaches main until finish_session is called")
@@ -475,13 +475,13 @@ func TestPlainMCPWriteStartsASession(t *testing.T) {
 		return out.String(), errb.String()
 	}
 	out, errText := serve()
-	wantIn(t, errText, "WRITE MODE (experimental): session repochat/", "from main @ ")
+	wantIn(t, errText, "WRITE MODE: session repochat/", "from main @ ")
 	wantIn(t, out, `"name":"apply_changes"`, "checkpoint(s) since the start", "Write mode is on")
 	first := regexp.MustCompile(`repochat/\d{4}-\d{2}-\d{2}-[0-9a-f]{8}`).FindString(errText)
 
 	_, errText = serve("--new-session")
 	second := ""
-	if m := regexp.MustCompile(`WRITE MODE \(experimental\): session (repochat/\d{4}-\d{2}-\d{2}-[0-9a-f]{8})`).FindStringSubmatch(errText); m != nil {
+	if m := regexp.MustCompile(`WRITE MODE: session (repochat/\d{4}-\d{2}-\d{2}-[0-9a-f]{8})`).FindStringSubmatch(errText); m != nil {
 		second = m[1]
 	}
 	if second == "" || second == first {

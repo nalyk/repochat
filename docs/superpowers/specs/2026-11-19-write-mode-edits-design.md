@@ -1,6 +1,6 @@
 # Write mode, project 1: edits in a session workspace
 
-Project: [`nalyk/repochat`](https://github.com/nalyk/repochat) · 2026-11-19 · status: **approved by the owner on 2026-11-19 and built; a first write test from the owner's real ChatGPT session succeeded on 2026-11-25**
+Project: [`nalyk/repochat`](https://github.com/nalyk/repochat) · 2026-11-19 · status: **approved by the owner on 2026-11-19 and built; a first write test from the owner's real ChatGPT session succeeded on 2026-11-25; the measured protocol passed and the second adversarial review was dispositioned on 2026-12-02, so write mode is no longer experimental**
 
 Anything marked "my call" was decided by the author of this document, not by the owner.
 

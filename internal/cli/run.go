@@ -844,7 +844,7 @@ func (l *launcher) banner() {
 	c.say("")
 	mode := "read-only"
 	if l.sess != nil {
-		mode = "WRITE MODE (experimental)"
+		mode = "WRITE MODE"
 	}
 	c.say("%s %s · %s", c.bold("RepoChat"), versionString(), mode)
 	c.say("  repository  %s  %s", c.bold(l.r.Name), c.dim(repo.SanitizeLine(l.r.Root)))

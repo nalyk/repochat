@@ -1,5 +1,7 @@
 # Edit-loop hardening Implementation Plan
 
+> **Status (2026-12-02): done.** built; the measured real-session protocol passed on 2026-12-02 ([results](../../design/edit-loop-results-2026-12-02.md)) and its adversarial review is at [`docs/design/audit/edit-loop-codex.md`](../../design/audit/edit-loop-codex.md); unticked boxes below were not re-audited one by one.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make write mode's existing edit loop safe to retry and bound to the revision being acted on, reviewable and undoable from the terminal, and able to gofmt a Go file through a change set. This is item 2 of the parity plan.

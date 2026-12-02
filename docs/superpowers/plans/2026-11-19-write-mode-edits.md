@@ -1,5 +1,7 @@
 # Write Mode, Project 1 (Edits in a Session Workspace) Implementation Plan
 
+> **Status (2026-12-02): done.** built; the measured real-session protocol passed on 2026-12-02 ([results](../../design/edit-loop-results-2026-12-02.md)); unticked boxes below were not re-audited one by one.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** With `repochat --write`, the model can edit files in a git worktree on a side branch, every change is an undoable commit there, and one explicit call merges the result into the owner's branch.

@@ -99,7 +99,7 @@ func sessionFlags(fs *flag.FlagSet, s *session) {
 // writeFlags registers the write-mode options. Only the commands that serve
 // (repochat and mcp) take --new-session and --confirm-merge.
 func writeFlags(fs *flag.FlagSet, s *session, serving bool) {
-	fs.BoolVar(&s.Write, "write", false, "write mode (experimental): ChatGPT can change files in a session workspace on a side branch")
+	fs.BoolVar(&s.Write, "write", false, "write mode: ChatGPT can change files in a session workspace on a side branch")
 	if serving {
 		fs.BoolVar(&s.NewSession, "new-session", false, "with --write: start a new session instead of resuming the open one (the old branch is kept)")
 		fs.BoolVar(&s.ConfirmMerge, "confirm-merge", false, "with --write: finish_session does not merge; you merge with `repochat session finish`")

@@ -2,7 +2,7 @@
 
 [Română](README.ro.md) · Project: <https://github.com/nalyk/repochat>
 
-Talk to ChatGPT about the Git repository on your computer, without uploading it anywhere and without opening a port. repochat is read-only: nothing can be changed through it, unless you start it with `--write` ([write mode](#write-mode-experimental), experimental and off by default).
+Talk to ChatGPT about the Git repository on your computer, without uploading it anywhere and without opening a port. repochat is read-only: nothing can be changed through it, unless you start it with `--write` ([write mode](#write-mode), experimental and off by default).
 
 ```bash
 cd ~/projects/my-project
@@ -98,9 +98,9 @@ How a single conversation behaves with two plugins that expose the same tool nam
 
 A design for one plugin serving several repositories exists in [`docs/superpowers/`](docs/superpowers/). None of it is built.
 
-## Write mode (experimental)
+## Write mode
 
-Write mode is off by default. Without `--write`, repochat serves the 13 read-only tools described below and nothing in this section applies. Write mode passes its automated tests, and a first write test from the owner's ChatGPT account succeeded on 25 November 2026; a measured end-to-end task has not been run yet. Its protocol, with thresholds fixed in advance, is [`docs/edit-loop-test.md`](docs/edit-loop-test.md).
+Write mode is off by default. Without `--write`, repochat serves the 13 read-only tools described below and nothing in this section applies. Write mode passed the measured end-to-end protocol [`docs/edit-loop-test.md`](docs/edit-loop-test.md), with thresholds fixed in advance, on 2 December 2026 ([results](docs/design/edit-loop-results-2026-12-02.md)): the reference task 3 of 3, every recovery case at least 2 of 3, no safety-invariant failure. That pass holds for the account, surface and model recorded there (ChatGPT Plus, web, the default model), not for ChatGPT in general. The code since the first adversarial review was reviewed again the same day ([`docs/design/audit/edit-loop-codex.md`](docs/design/audit/edit-loop-codex.md)).
 
 ```bash
 repochat --write                    # share, and let ChatGPT edit files in a session
@@ -274,7 +274,7 @@ Quote your patterns and give each its own `--deny` or `--allow`. An unquoted pat
 
 ## Tools the model gets
 
-All 13 are marked `readOnlyHint`, so ChatGPT does not ask for confirmation on every call. Write mode adds nine more, listed under [write mode](#write-mode-experimental).
+All 13 are marked `readOnlyHint`, so ChatGPT does not ask for confirmation on every call. Write mode adds nine more, listed under [write mode](#write-mode).
 
 | Tool | Role |
 |---|---|
@@ -291,7 +291,7 @@ Every result ends with an `@meta {json}` line: whether it is complete, the curso
 
 What repochat guarantees, each point covered by automated tests:
 
-- Without `--write`, no tool writes. No tool runs arbitrary commands, and the model never supplies raw git arguments. What write mode adds is under [write mode](#write-mode-experimental).
+- Without `--write`, no tool writes. No tool runs arbitrary commands, and the model never supplies raw git arguments. What write mode adds is under [write mode](#write-mode).
 - A file is served only if git lists it and the policy allows it. Symlinks are never followed, even if a directory is swapped for one during access.
 - A diff or commit that touches only withheld files produces no content. Git never enters a submodule.
 - A revision is a branch, tag or commit name followed at most by parent steps. Forms that search commit messages are refused, and a missing revision and an unreachable one get the same answer.

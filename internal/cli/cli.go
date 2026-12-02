@@ -142,7 +142,7 @@ unless you start it with --write.
 Project: https://github.com/nalyk/repochat
 `, c.bold("RepoChat "+versionString()), c.bold("Everyday use"), c.bold("Commands"), c.bold("See what is exposed"),
 		c.bold("Control what is exposed (options for repochat, mcp, files, call, session)"),
-		c.bold("Write mode (experimental; options for repochat and mcp)"), c.bold("Plumbing"))
+		c.bold("Write mode (options for repochat and mcp)"), c.bold("Plumbing"))
 }
 
 func printChatGPTHelp(c *console) {
