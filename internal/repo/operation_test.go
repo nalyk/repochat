@@ -1171,6 +1171,9 @@ func TestNoopUndoReservesItsOperationID(t *testing.T) {
 	if c.head(t) != after {
 		t.Error("the replayed no-op undo acted")
 	}
+	if !strings.HasPrefix(head, again.Checkpoint.ID) {
+		t.Errorf("the replay reports %s; want the checkpoint the no-op found, %s", again.Checkpoint.ID, head)
+	}
 }
 
 // A receipt just written is never the one evicted, whatever "started" ones

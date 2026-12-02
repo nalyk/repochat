@@ -106,11 +106,15 @@ func (s *Sessions) replayOperation(ctx context.Context, rec *sessionRecord, chai
 			if err != nil {
 				return nil, err
 			}
-			parent := ""
-			if len(chain) > 1 {
-				parent = chain[1]
+			at := slices.Index(chain, rs[i].Checkpoint)
+			if at < 0 {
+				return nil, refusal("", "operation_id %s was used by a call whose checkpoint is no longer on the session; choose a new id (nothing was changed)", call.Op)
 			}
-			cp, err := s.reader().describeCheckpoint(ctx, pol, chain[0], parent)
+			parent := ""
+			if at+1 < len(chain) {
+				parent = chain[at+1]
+			}
+			cp, err := s.reader().describeCheckpoint(ctx, pol, chain[at], parent)
 			if err != nil {
 				return nil, err
 			}
@@ -192,6 +196,9 @@ type receipt struct {
 	// Error is the failure a call that otherwise took effect reported; a
 	// retry reports it again.
 	Error string `json:"error,omitempty"`
+	// Checkpoint is the checkpoint an undo or update that had nothing to do
+	// found the session at; its retry reports that one.
+	Checkpoint string `json:"checkpoint,omitempty"`
 }
 
 // readReceipts returns the receipts, oldest first. A missing file gives none,
@@ -257,8 +264,8 @@ func (s *Sessions) findReceipt(ctx context.Context, tool string, call Call) (*re
 // reserveNoop records the operation id of an undo or update that had nothing
 // to do, so that the id cannot be used again for another call. A receipt
 // that cannot be written fails the call, which changed nothing.
-func (s *Sessions) reserveNoop(call Call, session, tool string) error {
-	if err := s.putReceipt(call, session, tool, receiptDone, nil, nil); err != nil {
+func (s *Sessions) reserveNoop(call Call, session, tool, checkpoint string) error {
+	if err := s.putReceiptFull(receipt{ID: call.Op, Session: session, Tool: tool, Digest: call.Digest, State: receiptDone, Checkpoint: checkpoint}); err != nil {
 		return fmt.Errorf("%w (nothing was changed)", err)
 	}
 	return nil
@@ -330,6 +337,12 @@ func (s *Sessions) putReceipt(call Call, session, tool, state string, fin *Finis
 
 // putReceiptErr is putReceipt with the failure the call reported.
 func (s *Sessions) putReceiptErr(call Call, session, tool, state string, fin *Finished, info *SessionInfo, failure string) error {
+	return s.putReceiptFull(receipt{ID: call.Op, Session: session, Tool: tool, Digest: call.Digest, State: state, Finished: fin, Info: info, Error: failure})
+}
+
+// putReceiptFull records nr, replacing an earlier receipt of the same id.
+func (s *Sessions) putReceiptFull(nr receipt) error {
+	call := Call{Op: nr.ID}
 	if call.Op == "" {
 		return nil
 	}
@@ -338,7 +351,8 @@ func (s *Sessions) putReceiptErr(call Call, session, tool, state string, fin *Fi
 		return err
 	}
 	rs = slices.DeleteFunc(rs, func(r receipt) bool { return r.ID == call.Op })
-	rs = append(rs, receipt{ID: call.Op, Session: session, Tool: tool, Digest: call.Digest, State: state, Time: time.Now().UTC(), Finished: fin, Info: info, Error: failure})
+	nr.Time = time.Now().UTC()
+	rs = append(rs, nr)
 	// The newest maxReceipts "done" receipts are kept, the one just written
 	// always among them. A "started" receipt is never evicted and does not
 	// count: it is what refuses a retry of a call that may have taken effect.

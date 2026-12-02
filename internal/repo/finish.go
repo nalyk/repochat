@@ -239,7 +239,7 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 		if err != nil {
 			return nil, err
 		}
-		if err := s.reserveNoop(call, rec.ID, "update"); err != nil {
+		if err := s.reserveNoop(call, rec.ID, "update", head); err != nil {
 			return nil, err
 		}
 		return &Applied{Checkpoint: *cp, Fresh: fmt.Sprintf("[nothing to merge: the session already contains every commit of %s]\n", rec.StartBranch)}, nil

@@ -82,3 +82,7 @@ Codex checked 78e8f09 by reading it (its sandbox could not create a Go build cac
 - 5: an identical retry of a no-op undo or update ran again and could act on later changes. It is now replayed as the no-op it was. A no-op whose receipt cannot be written fails, which changes nothing. TestNoopUndoReservesItsOperationID covers an intervening change.
 - 8: an abandon whose branch deletion failed now records the failure in its receipt, and a retry reports it again. TestAbandonWithBranchDeletionFailureStillLeavesAReceipt updated accordingly.
 - 7: the README now says that a refused call still applies the owner's current withholding rules, like every call.
+
+## Second verification round (Codex, same day)
+
+Codex accepted every item after 02c668e: 2, 5, 8 and the new issues fixed; 4 and 7 accepted as dispositioned. It found one more low issue: a replayed no-op reported the session's current checkpoint, not the one the no-op found. The receipt now records that checkpoint and the replay describes it (TestNoopUndoReservesItsOperationID checks the returned checkpoint; it fails without the fix).
