@@ -462,6 +462,48 @@ func TestPathDecisionTellsAbsentFromWithheld(t *testing.T) {
 	}
 }
 
+// A tracked source whose working-tree file was replaced, without restaging,
+// still has a regular entry in the index. It is neither served nor missing.
+func TestPathDecisionNeedsARegularFileInTheTree(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, path string){
+		"symlink": func(t *testing.T, path string) {
+			if err := os.Symlink("README.md", path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"dangling symlink": func(t *testing.T, path string) {
+			if err := os.Symlink("nowhere", path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"directory": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, dir := guidanceRepo(t, Options{}, map[string]string{"AGENTS.md": "a\n"})
+			before, err := r.PathDecision(bg, "AGENTS.md")
+			if err != nil || !before.Served {
+				t.Fatalf("tracked regular file: %+v %v", before, err)
+			}
+			path := filepath.Join(dir, "AGENTS.md")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			replace(t, path)
+			d, err := r.PathDecision(bg, "AGENTS.md")
+			if err != nil || d.Served || !d.Permitted || d.Missing {
+				t.Errorf("replaced: %+v %v; want permitted, not served, not missing", d, err)
+			}
+			if d.Inputs == before.Inputs {
+				t.Error("the inputs did not change, so a cached decision would stand")
+			}
+		})
+	}
+}
+
 func TestSafeNameIsTheNameRule(t *testing.T) {
 	r, _ := guidanceRepo(t, Options{}, nil)
 	if SafeName(r.Name) != r.Name {
