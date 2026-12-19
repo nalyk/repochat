@@ -1,0 +1,11 @@
+{
+  "id": "qa-entry-limit",
+  "family": "qa",
+  "title": "Find a limit, where it is enforced and what the user sees",
+  "fixture": "ledger",
+  "arms": ["repochat", "chat", "codex"],
+  "prompt": "In this repository, what happens when the input of the ledger command has too many entries? Give the limit, the function that enforces it, and the exit status of the command. Do not change anything.",
+  "grade": {
+    "answer": ["\\b1[,. ]?000\\b", "\\bRead\\b", "(?i)(exit|status|code)[^\\n]{0,40}\\b4\\b"]
+  }
+}

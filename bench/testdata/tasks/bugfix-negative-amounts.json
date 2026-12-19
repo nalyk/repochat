@@ -1,0 +1,13 @@
+{
+  "id": "bugfix-negative-amounts",
+  "family": "bugfix",
+  "title": "One symptom, two causes in two packages",
+  "fixture": "ledger",
+  "arms": ["repochat", "chat", "codex"],
+  "prompt": "The ledger command shows a refund of less than one unit as a charge: for the input line `refund,-0.50` it prints `total: 0.50` instead of `total: -0.50`. Fix it completely, add tests that would have caught it, and change nothing else.",
+  "grade": {
+    "changed": ["money/money.go", "money/money_test.go", "report/report.go", "report/report_test.go", "ledger/ledger_test.go"],
+    "hidden": "negative-amounts",
+    "commands": [["go", "vet", "./..."], ["go", "test", "-count=1", "./..."]]
+  }
+}

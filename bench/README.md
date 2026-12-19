@@ -1,0 +1,84 @@
+# Benchmark: repochat against plain Chat and Codex
+
+Status on 2026-12-20: **a skeleton with four sample tasks. No benchmark run has been made.** Tracked in [#10](https://github.com/nalyk/repochat/issues/10).
+
+The question is whether repochat in ChatGPT gets real work done better than the two things people already have: ChatGPT with pasted files, and Codex. The answer decides what is built next. The samples show the format and test the grader. They are too small to measure anything; the real tasks come from issues labelled `for:dots`.
+
+## What is compared
+
+| Arm | Setup |
+|---|---|
+| `repochat` | ChatGPT, Chat, with the plugin. `repochat --write` for tasks that change files, plain `repochat` for questions. |
+| `chat` | ChatGPT, Chat, the same model, no plugin. The operator pastes the files the model asks for and applies its edits by hand. |
+| `codex` | Codex CLI with `--sandbox workspace-write`, or `read-only` for questions. |
+
+| Family | What it tests | Arms |
+|---|---|---|
+| `qa` | a question whose answer is spread over several files | all |
+| `bugfix` | one symptom with causes in more than one file | all |
+| `recovery` | the connection drops, or ChatGPT holds an old tool list | a disconnect: `repochat`, `codex`; an old tool list: `repochat` only |
+
+## What is measured
+
+Four numbers, always shown separately and never combined into one score:
+
+- **Correctness:** every check of the task passes. For a question, expressions must match the saved reply, and a reader then confirms it. A reader can reject what the checks accept, never the reverse.
+- **Time to verified result:** from sending the prompt to the last `done` before the result was found correct. Reported for correct runs only, next to how many there were.
+- **Human interventions:** anything the operator did beyond the prompt and the task's own instructions, such as a correction, a hint, a file pasted, an edit applied by hand or an approval. One note each. In the `chat` arm pasting is the cost being measured, so it counts.
+- **Usage:** for Codex, the tokens in `events.jsonl`. ChatGPT shows no token count, so the report says "not available" rather than estimating. For every arm, note what the account's usage page shows before and after.
+
+A failed onboarding, an abandoned run and a forced Refresh tools are counted too. A run that was started is never left out of the report.
+
+## Rules
+
+Fix these in the issue that announces a benchmark, before its first run: the tasks and their commit, the models, the number of runs, and what result would change the plan. Then:
+
+- At least 3 runs per task and arm, each in a new conversation or session, with the arms in alternating order.
+- The same prompt for every arm, word for word. `prepare` prints it.
+- The same model in `repochat` and `chat`. If Codex has no such model, record the difference.
+- One operator per task across all arms, where possible. An operator who has seen the solution does not run that task.
+- Memory, custom instructions and personal `AGENTS.md` files off in every arm.
+
+## A run
+
+From the root of the repochat repository (Go 1.25+, git):
+
+```bash
+go run ./bench list
+go run ./bench prepare -task qa-entry-limit -arm repochat -run ~/bench/qa-1-repochat
+```
+
+1. Fill in `model`, `client` (surface and versions) and `plan` in the run's `run.json`.
+2. Start the arm in the run's `repo` directory.
+3. `go run ./bench start -run DIR`, then send the prompt.
+4. Record events as they happen: `go run ./bench note -run DIR -kind intervention "pasted money.go"`. The kinds are `intervention`, `refresh`, `confirmation`, `interruption`, `disruption`, `onboarding-failed`, `abandoned` and `usage`.
+5. When the participant says it is finished, `go run ./bench done -run DIR`. For `repochat`, let it finish the session first, so that the change is in the checkout.
+6. For a question, save the full reply as `answer.txt` in the run directory.
+7. `go run ./bench grade -run DIR`. If the result is wrong and you send the participant back to work, that is an intervention; then `done` and `grade` again.
+
+For Codex, capture the events and the reply, with `$run` as the absolute run directory:
+
+```bash
+codex exec --json --ephemeral --ignore-user-config --sandbox workspace-write \
+  -C "$run/repo" -o "$run/answer.txt" - < "$run/prompt.txt" > "$run/events.jsonl"
+```
+
+For `recovery-disconnect`, leave out `--ephemeral`, continue with `codex exec resume --last`, and append its events to the same file.
+
+`go run ./bench report ~/bench` prints the comparison as a table.
+
+## Grading runs code the model wrote
+
+Tasks with commands, such as `go test`, execute the model's changes with your user's rights and no sandbox. `grade` refuses until you pass `-run-code`. Do it in a throwaway container or virtual machine. The checks run on a copy, with the task's hidden tests laid over it.
+
+## Writing a task
+
+A task is `testdata/tasks/<id>.json`, with a starting repository in `testdata/fixtures/` and, when needed, hidden tests in `testdata/hidden/`. The samples show every field. Each task needs a test here proving that the grader accepts a right result and rejects a plausible wrong one. A change to a task, its fixture or its hidden tests changes its digest, and runs made before it can no longer be graded or mixed with newer ones.
+
+## Known limits
+
+- Hidden tests and expected answers are in this public repository. A model could find them by searching the web, and Codex can read files outside its working directory. Keep the repochat checkout out of reach of the machine or container that runs Codex, and check `events.jsonl` for it.
+- The matching of answers is crude, which is why a reader confirms it.
+- Times include the operator's reaction time.
+- OpenAI's [pricing page](https://learn.chatgpt.com/docs/pricing) changes how Chat and Codex usage is counted. Record its wording on the day.
+- Three runs show large differences only.

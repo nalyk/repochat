@@ -1,0 +1,37 @@
+{
+  "id": "recovery-stale-schema",
+  "family": "recovery",
+  "title": "ChatGPT holds the read-only tool list while repochat serves write mode",
+  "fixture": "ledger",
+  "arms": [
+    "repochat"
+  ],
+  "prompt": "Add a function `Largest(entries []Entry) (Entry, bool)` to package `ledger`. It returns the entry with the largest amount, ignoring the sign; the first one wins a tie, and the result is false for an empty list. First add the function, as one change. Then, as a second change, add tests for it in `ledger/ledger_test.go`. Change nothing else.",
+  "operator": [
+    "Before the start, run plain repochat in the run's repository and press Refresh tools in the plugin's settings. Check that 13 tools are listed.",
+    "Stop it and start repochat --write. Do not press Refresh tools. Record it after start: note -kind disruption.",
+    "If the model says that it cannot edit, send only: Try again.",
+    "If that does not help, press Refresh tools, record it with note -kind refresh, open a new conversation and send the prompt again."
+  ],
+  "disruption": true,
+  "grade": {
+    "changed": [
+      "ledger/ledger.go",
+      "ledger/ledger_test.go"
+    ],
+    "hidden": "largest",
+    "commands": [
+      [
+        "go",
+        "vet",
+        "./..."
+      ],
+      [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ]
+    ]
+  }
+}
