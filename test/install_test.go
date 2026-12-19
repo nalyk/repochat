@@ -30,7 +30,7 @@ const releases = "/nalyk/repochat/releases"
 func newStand(t *testing.T) (*stand, func(env ...string) (string, error)) {
 	t.Helper()
 	s := &stand{files: map[string][]byte{}, home: t.TempDir(), bin: t.TempDir()}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	github := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == releases+"/latest" && s.tag != "":
 			http.Redirect(w, r, releases+"/tag/"+s.tag, http.StatusFound)
@@ -45,15 +45,19 @@ func newStand(t *testing.T) (*stand, func(env ...string) (string, error)) {
 			}
 			w.Write(body)
 		}
-	}))
-	t.Cleanup(srv.Close)
+	})
 	curl, err := exec.LookPath("curl")
 	if err != nil {
 		t.Fatal("curl is required for this test")
 	}
-	// The script insists on https://github.com; this curl sends exactly that
-	// host to the stand-in, refuses any other, and drops the two TLS options.
-	s.tool(t, "curl", fmt.Sprintf(`
+	s.tool(t, "go", `echo "go must not run here" >&2; exit 98`)
+	return s, func(env ...string) (string, error) {
+		// Started only now, when the test has finished filling in s.
+		srv := httptest.NewServer(github)
+		defer srv.Close()
+		// The script insists on https://github.com; this curl sends exactly that
+		// host to the stand-in, refuses any other, and drops the two TLS options.
+		s.tool(t, "curl", fmt.Sprintf(`
 n=$#
 while [ "$n" -gt 0 ]; do
 	a=$1; shift; n=$((n - 1))
@@ -67,8 +71,6 @@ while [ "$n" -gt 0 ]; do
 	esac
 done
 exec %q "$@"`, srv.URL, curl))
-	s.tool(t, "go", `echo "go must not run here" >&2; exit 98`)
-	return s, func(env ...string) (string, error) {
 		cmd := exec.Command("sh")
 		script, err := os.Open("../install.sh")
 		if err != nil {
