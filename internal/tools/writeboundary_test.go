@@ -180,14 +180,16 @@ func TestWriteBoundaryThroughEveryTool(t *testing.T) {
 	}
 
 	var ws, wtGit string // the open session's workspace and its git directory
-	check := func(label string) {
+	check := func(label string) wbState {
 		t.Helper()
-		w.compare(label, want, w.take())
+		got := w.take()
+		w.compare(label, want, got)
 		if wtGit != "" {
 			if data, err := os.ReadFile(filepath.Join(wtGit, "CANARY")); err != nil || string(data) != "CANARY-WORKTREE-GITDIR\n" {
 				t.Errorf("%s: the worktree's git directory canary changed: %q %v", label, data, err)
 			}
 		}
+		return got
 	}
 	run := func(name string, args map[string]any) (string, error) {
 		t.Helper()
@@ -234,13 +236,13 @@ func TestWriteBoundaryThroughEveryTool(t *testing.T) {
 				}
 			}
 		}
-		check(label)
+		now := check(label).allRefs
 		if ws != "" {
 			if diff := wbDiff(before, wbTree(t, ws, nil)); diff != "" {
 				t.Errorf("%s: a refused %s changed the workspace:\n%s", label, name, diff)
 			}
 		}
-		if now := w.allRefs(); now != refs {
+		if now != refs {
 			t.Errorf("%s: a refused %s moved a branch:\n%s\nnow:\n%s", label, name, refs, now)
 		}
 		if err != nil {
@@ -848,6 +850,7 @@ type wbWorld struct {
 type wbState struct {
 	files                 map[string]string
 	refs, status, headRef string
+	allRefs               string // refs and the session branches
 }
 
 func (s wbState) clone() wbState {
@@ -882,26 +885,38 @@ func (w *wbWorld) take() wbState {
 		add(name, wbTree(t, d, nil))
 	}
 	add("state-parent", wbTree(t, w.stateParent, map[string]bool{"sessions": true}))
+	// This runs after every hostile call, some two thousand times. Each git
+	// process saved here counts where starting one is slow: one listing
+	// serves both views of the references, and HEAD is read from its file.
+	head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := w.allRefs()
 	return wbState{
 		files:   files,
-		refs:    w.refs(false),
+		refs:    ownerRefs(all),
+		allRefs: all,
 		status:  wbGit(t, w.owner, "status", "--porcelain", "--untracked-files=all", "--ignored", "--ignore-submodules=none"),
-		headRef: wbGit(t, w.owner, "symbolic-ref", "HEAD"),
+		headRef: string(head),
 	}
 }
 
-// refs lists the owner's references; the session branches only when asked.
-func (w *wbWorld) refs(sessions bool) string {
+// allRefs lists every reference, the session branches included.
+func (w *wbWorld) allRefs() string {
+	return wbGit(w.t, w.owner, "for-each-ref", "--format=%(refname) %(objectname)")
+}
+
+// ownerRefs leaves the session branches out of what allRefs lists.
+func ownerRefs(all string) string {
 	var keep []string
-	for _, l := range strings.Split(wbGit(w.t, w.owner, "for-each-ref", "--format=%(refname) %(objectname)"), "\n") {
-		if sessions || !strings.HasPrefix(l, "refs/heads/repochat/") {
+	for _, l := range strings.Split(all, "\n") {
+		if !strings.HasPrefix(l, "refs/heads/repochat/") {
 			keep = append(keep, l)
 		}
 	}
 	return strings.Join(keep, "\n")
 }
-
-func (w *wbWorld) allRefs() string { return w.refs(true) }
 
 func (w *wbWorld) compare(label string, want, got wbState) {
 	t := w.t
