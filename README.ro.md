@@ -39,21 +39,27 @@ Dacă lucrezi deja doar în Codex sau în Claude Code și nu dai niciodată de l
 
 ### 1. Instalare
 
-Din surse (Go 1.25+ și git 2.25+):
+Pe Linux sau macOS, cu git 2.25+:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nalyk/repochat/main/install.sh | sh
+```
+
+[Scriptul](install.sh) instalează ultimul release în `~/.local/bin`, fără root, și verifică arhiva cu `SHA256SUMS.txt` din release. Încă nu există niciun release publicat, așa că deocamdată compilează ultima versiune din surse, pentru care trebuie Go 1.25+. `REPOCHAT_VERSION=v1.2.3` alege un release, iar `REPOCHAT_INSTALL_DIR` alt director; le pui după pipe: `… | REPOCHAT_INSTALL_DIR=/opt/bin sh`. Sumele de control vin din același loc ca arhiva: prind o descărcare stricată, nu un release compromis. Release-urile au și o atestare de build, pe care o verifică `gh attestation verify <arhivă> --repo nalyk/repochat`.
+
+Direct cu Go, în directorul `bin` al lui Go:
+
+```bash
+go install github.com/nalyk/repochat@latest
+```
+
+Dintr-o clonă:
 
 ```bash
 git clone https://github.com/nalyk/repochat.git
 cd repochat
 make install          # compilează și copiază binarul în ~/.local/bin
 ```
-
-Sau direct cu Go:
-
-```bash
-go install github.com/nalyk/repochat@latest
-```
-
-Încă nu există niciun release publicat. Un tag `v*` pe `main` produce unul.
 
 ### 2. Prima pornire
 

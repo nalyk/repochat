@@ -39,21 +39,27 @@ If you already live in Codex or Claude Code and never hit a limit, you probably 
 
 ### 1. Install
 
-From source (Go 1.25+ and git 2.25+):
+On Linux or macOS, with git 2.25+:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nalyk/repochat/main/install.sh | sh
+```
+
+The [script](install.sh) installs the latest release into `~/.local/bin`, without root, and checks the archive against the release's `SHA256SUMS.txt`. There is no published release yet, so for now it builds the latest source instead, which needs Go 1.25+. `REPOCHAT_VERSION=v1.2.3` picks a release and `REPOCHAT_INSTALL_DIR` another directory; set them after the pipe: `… | REPOCHAT_INSTALL_DIR=/opt/bin sh`. The checksums come from the same place as the archive: they catch a damaged download, not a compromised release. Releases also carry a build attestation, which `gh attestation verify <archive> --repo nalyk/repochat` checks.
+
+With Go directly, into Go's own `bin` directory:
+
+```bash
+go install github.com/nalyk/repochat@latest
+```
+
+From a clone:
 
 ```bash
 git clone https://github.com/nalyk/repochat.git
 cd repochat
 make install          # builds and copies the binary to ~/.local/bin
 ```
-
-Or with Go directly:
-
-```bash
-go install github.com/nalyk/repochat@latest
-```
-
-There is no published release yet. A `v*` tag on `main` builds one.
 
 ### 2. First run
 

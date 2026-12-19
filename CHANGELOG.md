@@ -2,6 +2,11 @@
 
 Proiect: [`nalyk/repochat`](https://github.com/nalyk/repochat)
 
+## Nelansat: instalarea
+
+- `install.sh`, pentru `curl | sh`: instalează ultimul release în `~/.local/bin`, fără root, după ce verifică arhiva cu `SHA256SUMS.txt`. Cât timp nu există niciun release, compilează ultima versiune cu `go install` și spune asta. La o sumă greșită sau la o descărcare eșuată nu instalează nimic și nu trece la compilare. Un script descărcat pe jumătate nu execută nimic.
+- Un binar instalat cu `go install` spune acum versiunea modulului, care numește commitul, în loc de `1.0.0-dev` pentru orice versiune.
+
 ## Nelansat: ghidarea de la proprietar (experimental)
 
 Proprietarul poate promova un text revizuit din `AGENTS.md` sau `CLAUDE.md` la ghidare permanentă pentru ChatGPT, prin metadatele pluginului (descrierea lui `repo_overview`), un canal la care conținutul repository-ului nu ajunge. Fără ghidare stocată, instrucțiunile și lista de instrumente nu conțin nimic despre ea. Construit pe 25 noiembrie 2026; prima rulare a protocolului, pe 2 decembrie 2026, a ieșit 0 din 3, iar livrarea a fost mutată în aceeași zi (vezi mai jos); funcția rămâne experimentală până trece revizia 2 a protocolului din [`docs/guidance-test.md`](docs/guidance-test.md). Designul: [`docs/superpowers/specs/2026-11-25-owner-guidance-design.md`](docs/superpowers/specs/2026-11-25-owner-guidance-design.md), cu livrarea revizuită de [`docs/superpowers/specs/2026-12-02-guidance-delivery-design.md`](docs/superpowers/specs/2026-12-02-guidance-delivery-design.md).

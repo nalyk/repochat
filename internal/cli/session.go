@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,11 +24,29 @@ import (
 	"github.com/nalyk/repochat/internal/tools"
 )
 
+const devVersion = "1.0.0-dev"
+
 // Version and Commit are set at build time (-ldflags -X).
 var (
-	Version = "1.0.0-dev"
+	Version = devVersion
 	Commit  = ""
 )
+
+func init() {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		Version = buildVersion(Version, bi.Main.Version)
+	}
+}
+
+// buildVersion is the version to report: the one stamped at build time, or
+// else the module version Go records, which names the commit of a
+// `go install` build.
+func buildVersion(stamped, module string) string {
+	if stamped == devVersion && module != "" && module != "(devel)" {
+		return module
+	}
+	return stamped
+}
 
 func versionString() string {
 	// An untagged build is named after its commit already.
