@@ -339,6 +339,7 @@ func (r *Repo) PathServed(ctx context.Context, path string) (served bool, inputs
 // as PathServed; Permitted when the policy allows the path itself, whether or
 // not git lists it; Missing when the working tree definitely has no file
 // there. A source that is Missing but Permitted is absent, not withheld.
+// Served needs a regular file both in git's listing and in the working tree.
 type PathDecision struct {
 	Served, Permitted, Missing bool
 	Inputs                     string
@@ -356,7 +357,9 @@ func (r *Repo) PathDecision(ctx context.Context, path string) (PathDecision, err
 		return PathDecision{}, err
 	}
 	d := PathDecision{Permitted: s.Policy.Check(path) == "", Missing: in.present == presentMissing}
-	d.Served = d.Permitted && listed && e.Withheld == "" && e.Kind == KindRegular
+	// The index alone does not say what is on disk: a tracked file replaced by
+	// a link or a directory keeps its regular entry until it is restaged.
+	d.Served = d.Permitted && listed && e.Withheld == "" && e.Kind == KindRegular && in.present == presentRegular
 	d.Inputs = in.String()
 	return d, nil
 }

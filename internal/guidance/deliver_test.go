@@ -326,6 +326,38 @@ func TestWithheldSourceRefusesToStart(t *testing.T) {
 	}
 }
 
+// The index still lists a tracked source as a regular file after it was
+// replaced in the working tree: a running guard latches, and a share does not
+// start.
+func TestSourceReplacedInTheTreeInvalidatesAndRefusesToStart(t *testing.T) {
+	for name, replace := range map[string]func(path string) error{
+		"symlink":   func(path string) error { return os.Symlink("README.md", path) },
+		"directory": func(path string) error { return os.Mkdir(path, 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			c := f.guard()
+			must(t, c.Check(bg))
+			path := filepath.Join(f.dir, "AGENTS.md")
+			must(t, os.Remove(path))
+			must(t, replace(path))
+			if err := c.Check(bg); !errors.Is(err, ErrInvalidated) {
+				t.Errorf("running guard: %v", err)
+			}
+			_, g, err := Deliver(bg, f.store, "k", f.r.Name, tools.OverviewDescription, f.r)
+			if err == nil || g != nil || !strings.Contains(err.Error(), "not served") {
+				t.Errorf("started with a replaced source: %v", err)
+			}
+			// Putting the file back does not revive a latched guard.
+			must(t, os.RemoveAll(path))
+			writeFile(t, f.dir, "AGENTS.md", "Use tabs.\n")
+			if err := c.Check(bg); !errors.Is(err, ErrInvalidated) {
+				t.Errorf("after the file is back: %v", err)
+			}
+		})
+	}
+}
+
 func TestCancelledCheckDoesNotLatch(t *testing.T) {
 	f := newFixture(t, nil)
 	g := f.guard()
