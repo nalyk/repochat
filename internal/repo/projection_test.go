@@ -407,7 +407,7 @@ func TestProjectPinned(t *testing.T) {
 		t.Error("pins that match nothing were accepted")
 	}
 	o.Pinned, o.Session = nil, strings.Repeat("0", 32)
-	if _, err := c.s.Project(bg, o, t.TempDir()); !errors.Is(err, errOtherSession) {
+	if _, err := c.s.Project(bg, o, t.TempDir()); err == nil || !strings.Contains(err.Error(), "another session is open") {
 		t.Errorf("another session: %v", err)
 	}
 }
@@ -435,7 +435,7 @@ func TestBase(t *testing.T) {
 			t.Errorf("%s: %q, %v", rel, b, err)
 		}
 	}
-	if _, _, err := c.s.Base(bg, strings.Repeat("0", 32), "a.txt"); !errors.Is(err, errOtherSession) {
+	if _, _, err := c.s.Base(bg, strings.Repeat("0", 32), "a.txt"); err == nil || !strings.Contains(err.Error(), "another session is open") {
 		t.Errorf("another session: %v", err)
 	}
 }

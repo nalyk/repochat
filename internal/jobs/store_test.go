@@ -231,7 +231,11 @@ func TestApprovalRefusals(t *testing.T) {
 	_, err = s.Spend(sessionA, j.ID, changed)
 	wantErr(t, err, "not the one that was requested")
 	// Both the record and its request replaced: the approval is for another.
-	b, _ := json.Marshal(request{Ask{Operation: "op"}, digest(changed.Encode()), time.Now().UTC()})
+	now, err := s.moment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(request{Ask{Operation: "op"}, digest(changed.Encode()), now})
 	if err := os.WriteFile(filepath.Join(from, requestFile), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +260,7 @@ func TestExpiry(t *testing.T) {
 	s, _ := openTest(t)
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
+	s.boot = func() (string, time.Duration, error) { return "one", 0, nil }
 	j := waiting(t, s, "op")
 	now = now.Add(Lifetime - 1)
 	if err := s.Answer(sessionA, j.ID, j.Digest, true); err != nil {
@@ -273,6 +278,40 @@ func TestExpiry(t *testing.T) {
 	k := waiting(t, s, "next")
 	now = now.Add(Lifetime)
 	wantErr(t, s.Answer(sessionA, k.ID, k.Digest, true), "is expired")
+}
+
+// The wall clock can be set back after something expired. The time since the
+// computer started cannot, and after a restart nothing is valid.
+func TestClockRollback(t *testing.T) {
+	s, _ := openTest(t)
+	now, id, up := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC), "one", time.Hour
+	s.now = func() time.Time { return now }
+	s.boot = func() (string, time.Duration, error) { return id, up, nil }
+	pass := func(d time.Duration) { now, up = now.Add(d), up+d }
+
+	asked := waiting(t, s, "op")
+	pass(Lifetime)
+	wantState(t, s, asked, Expired)
+	now = now.Add(-Lifetime / 2)
+	wantState(t, s, asked, Expired)
+	wantErr(t, s.Answer(sessionA, asked.ID, asked.Digest, true), "is expired")
+
+	j := approved(t, s, "next")
+	pass(Lifetime)
+	now = now.Add(-Lifetime / 2) // nobody looked while it was expired
+	wantState(t, s, j, Expired)
+	_, err := s.Spend(sessionA, j.ID, testStored())
+	wantErr(t, err, "is expired")
+
+	j = approved(t, s, "third")
+	pass(time.Second)
+	wantState(t, s, j, Approved)
+	id, up = "two", up+1
+	wantState(t, s, j, Expired)
+	s.boot = func() (string, time.Duration, error) { return "", 0, errors.New("no clock") }
+	if got, err := s.Find(j.Session, j.ID); err == nil {
+		t.Errorf("without a clock the job is %s", got.State)
+	}
 }
 
 func TestOperation(t *testing.T) {

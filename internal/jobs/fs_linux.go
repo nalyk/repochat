@@ -1,9 +1,23 @@
 package jobs
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"syscall"
+	"time"
 )
+
+// bootClock returns the ID of this start of the computer and the time since
+// then, sleep included.
+func bootClock() (string, time.Duration, error) {
+	id, err1 := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	up, err2 := os.ReadFile("/proc/uptime")
+	seconds, _, _ := strings.Cut(string(up), " ")
+	d, err3 := time.ParseDuration(seconds + "s")
+	return strings.TrimSpace(string(id)), d, errors.Join(err1, err2, err3)
+}
 
 // localFilesystems are those on which creating a file exclusively and
 // flushing it are known to hold across processes and crashes.

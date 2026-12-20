@@ -52,8 +52,29 @@ func (s State) Active() bool {
 // life creates one that must not exist yet, and its state is read from which
 // files are there. Nothing here deletes them.
 type Store struct {
-	dir string
-	now func() time.Time
+	dir  string
+	now  func() time.Time
+	boot func() (id string, up time.Duration, err error)
+}
+
+// moment is a point in time on two clocks: the wall clock, and the time since
+// this start of the computer, which nobody can set back.
+type moment struct {
+	Wall time.Time
+	Boot string
+	Up   time.Duration
+}
+
+func (s *Store) moment() (moment, error) {
+	id, up, err := s.boot()
+	return moment{s.now().UTC(), id, up}, err
+}
+
+// valid reports whether less than Lifetime has passed since m, on both clocks.
+func (s *Store) valid(m moment) (bool, error) {
+	now, err := s.moment()
+	wall, up := now.Wall.Sub(m.Wall), now.Up-m.Up
+	return err == nil && now.Boot == m.Boot && wall >= 0 && wall < Lifetime && up >= 0 && up < Lifetime, err
 }
 
 const (
@@ -121,12 +142,12 @@ type Inputs struct {
 type request struct {
 	Ask
 	Digest  string
-	Created time.Time
+	Created moment
 }
 
-type approval struct {
-	Digest           string
-	Approved, Expire time.Time
+type answer struct {
+	Digest string
+	At     moment
 }
 
 type spending struct {
@@ -143,7 +164,7 @@ var step = func(string) {}
 // Open prepares the store. It refuses a filesystem on which an approval
 // could be spent twice.
 func Open(stateDir string) (*Store, error) {
-	s := &Store{dir: filepath.Join(stateDir, "jobs"), now: time.Now}
+	s := &Store{dir: filepath.Join(stateDir, "jobs"), now: time.Now, boot: bootClock}
 	if err := s.mkdir(s.dir); err != nil {
 		return nil, err
 	}
@@ -342,7 +363,11 @@ func (s *Store) Request(ask Ask, a *Action) (*Job, error) {
 	if err := create(jobDir, actionFile, record); err != nil {
 		return nil, err
 	}
-	if err := createJSON(jobDir, requestFile, request{ask, digest(record), s.now().UTC()}); err != nil {
+	now, err := s.moment()
+	if err != nil {
+		return nil, err
+	}
+	if err := createJSON(jobDir, requestFile, request{ask, digest(record), now}); err != nil {
 		return nil, err
 	}
 	return s.load(a.SessionID, id)
@@ -427,12 +452,12 @@ func (s *Store) load(session, id string) (*Job, error) {
 	if a.SessionID != session {
 		return nil, fmt.Errorf("the record of job %s belongs to another session", id)
 	}
-	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created, Action: a, Ask: r.Ask}
-	return j, s.state(dir, j)
+	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created.Wall, Action: a, Ask: r.Ask}
+	return j, s.state(dir, j, r.Created)
 }
 
 // state reads how far the job came.
-func (s *Store) state(dir string, j *Job) error {
+func (s *Store) state(dir string, j *Job, since moment) error {
 	ended := func() (bool, error) {
 		var r Result
 		ok, err := readJSON(dir, resultFile, &r)
@@ -487,25 +512,24 @@ func (s *Store) state(dir string, j *Job) error {
 		j.State = Denied
 		return nil
 	}
-	var a approval
+	var a answer
 	ok, err := readJSON(dir, approvedFile, &a)
 	if err != nil {
 		return err
 	}
-	from, until := j.Created, j.Created.Add(Lifetime)
 	j.State = Waiting
 	if ok {
 		if a.Digest != j.Digest {
 			return fmt.Errorf("the approval of job %s is for another record", j.ID)
 		}
-		from, until = a.Approved, a.Expire
+		since = a.At
 		j.State = Approved
 	}
-	// A clock that was set back does not make anything valid again.
-	if now := s.now(); now.Before(from) || !now.Before(until) {
+	valid, err := s.valid(since)
+	if !valid {
 		j.State = Expired
 	}
-	return nil
+	return err
 }
 
 // Answer stores the owner's answer to the record with the given digest, which
@@ -527,11 +551,15 @@ func (s *Store) Answer(session, id, shown string, yes bool) error {
 		return fmt.Errorf("job %s is not the one that was shown", j.Code())
 	}
 	dir := filepath.Join(s.dir, session, id)
-	now := s.now().UTC()
-	if !yes {
-		return createJSON(dir, deniedFile, approval{Digest: shown, Approved: now})
+	now, err := s.moment()
+	if err != nil {
+		return err
 	}
-	return createJSON(dir, approvedFile, approval{shown, now, now.Add(Lifetime)})
+	name := approvedFile
+	if !yes {
+		name = deniedFile
+	}
+	return createJSON(dir, name, answer{shown, now})
 }
 
 // Claim is a spent approval. It lets its holder start one job.
@@ -615,7 +643,7 @@ func (s *Store) CloseSession(id string) ([]*Job, error) {
 	for _, j := range jobs {
 		switch j.State {
 		case Waiting, Approved:
-			err := createJSON(filepath.Join(dir, j.ID), deniedFile, approval{Digest: j.Digest, Approved: s.now().UTC()})
+			err := createJSON(filepath.Join(dir, j.ID), deniedFile, answer{Digest: j.Digest})
 			if err != nil {
 				return nil, err
 			}
@@ -652,7 +680,7 @@ func (s *Store) Cancel(session, id string) (*Job, error) {
 	dir := filepath.Join(s.dir, session, id)
 	switch j.State {
 	case Waiting, Approved:
-		err = createJSON(dir, deniedFile, approval{Digest: j.Digest, Approved: s.now().UTC()})
+		err = createJSON(dir, deniedFile, answer{Digest: j.Digest})
 	case Spent, Running:
 		err = s.stop(dir)
 	}

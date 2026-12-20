@@ -103,15 +103,12 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 		return nil, err
 	}
 	defer release()
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, o.Session)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil {
 		return nil, ErrNoSession
-	}
-	if o.Session != "" && o.Session != rec.SessionID {
-		return nil, errOtherSession
 	}
 	s.freshPolicy()
 	head, _, err := s.chain(ctx, rec)
@@ -133,8 +130,6 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 	return s.reader().project(ctx, pol, head, rec.Base, pinned, dst)
 }
 
-var errOtherSession = errors.New("this is not the open session; look at session_status before going on")
-
 // Base returns a file as it was in the commit the open session started at,
 // with that commit's ID. A file that the policy withholds, or that is not a
 // regular file, is an error; one that is not there is fs.ErrNotExist.
@@ -144,15 +139,12 @@ func (s *Sessions) Base(ctx context.Context, session, rel string) (data []byte, 
 		return nil, "", err
 	}
 	defer release()
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, session)
 	if err != nil {
 		return nil, "", err
 	}
 	if rec == nil {
 		return nil, "", ErrNoSession
-	}
-	if session != "" && session != rec.SessionID {
-		return nil, "", errOtherSession
 	}
 	s.freshPolicy()
 	pol, err := s.policy(ctx, rec)
