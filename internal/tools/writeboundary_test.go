@@ -535,7 +535,7 @@ func TestWriteBoundaryThroughEveryTool(t *testing.T) {
 		{"finish_session", fin(nil)},
 		{"abandon_session", map[string]any{"delete_branch": true}},
 	} {
-		for key, values := range map[string][]string{"operation_id": hostileIDs, "expected_checkpoint": hostileExpect} {
+		for key, values := range map[string][]string{"operation_id": hostileIDs, "expected_checkpoint": hostileExpect, "session_id": hostileExpect} {
 			if key == "expected_checkpoint" && (c.name == "start_session" || c.name == "abandon_session") {
 				continue
 			}

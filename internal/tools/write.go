@@ -92,6 +92,10 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 		Desc: "An id you choose for this call, 8–64 letters, digits, `.`, `_` or `-`, new for every call. If the result does not arrive, call again with the same operation_id and exactly the same arguments: work already done is reported, not repeated."}
 	expected := mcp.Param{Name: "expected_checkpoint", Kind: S, MaxLen: 64,
 		Desc: "The checkpoint the session is at, as the last session_status, start_session or apply_changes result showed it. Refused if the session has moved since."}
+	session := mcp.Param{Name: "session_id", Kind: S, MaxLen: 32,
+		Desc: "The session this call is meant for: the session_id that start_session or session_status showed. Refused if another session is open."}
+	startSession := session
+	startSession.Desc = "Act only on this session: resume it, or with fresh=true replace it. Refused if it is not the open one. Omit to open a session."
 	// finish_session's is required, but the handler enforces that: the server
 	// validates the schema before the handler runs, and a schema-level
 	// Required could only give the generic missing-argument error.
@@ -104,7 +108,7 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 			Description: "Open a session for editing, or resume the open one. A session is a workspace on a new side branch, made from the commit the user's checkout is on; from then on every tool reads and edits that workspace, never the user's own checkout. Uncommitted changes in the user's checkout are not part of it.",
 			Schema: mcp.Schema{
 				{Name: "fresh", Kind: B, Desc: "Remove the open session's workspace (its branch is kept) and start a new session. Default false: resume the open session when there is one."},
-				opID,
+				startSession, opID,
 			},
 			Handler: w((*catalog).startSession),
 		},
@@ -126,7 +130,7 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 				changes,
 				{Name: "plan", Kind: S, MaxLen: 16, Desc: "A plan id from propose_changes (16 hex characters), instead of changes."},
 				{Name: "message", Kind: S, MaxLen: maxMessageChars, Desc: "Checkpoint message: one line saying what the change does, optionally a blank line and more (default: a generic message)."},
-				opID, expected,
+				session, opID, expected,
 			},
 			Handler: w((*catalog).apply),
 		},
@@ -143,14 +147,14 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 			Description: "Restore the files of an earlier checkpoint, recorded as a new checkpoint: nothing is removed from the session's history, so an undo can be undone too. It cannot go back past the latest update_session. Read the files again afterwards for fresh anchors.",
 			Schema: mcp.Schema{
 				{Name: "checkpoint", Kind: S, Required: true, MaxLen: 64, Desc: "Checkpoint id from list_checkpoints (at least 7 characters)."},
-				opID, expected,
+				session, opID, expected,
 			},
 			Handler: w((*catalog).undo),
 		},
 		{
 			Name: "update_session", Title: "Bring the session up to date", Write: true,
 			Description: "Merge the commits the user's branch gained since the session started into the session, as a checkpoint. A conflict abandons the merge and changes nothing; resolving conflicts through the tools is not supported. Read files again afterwards for fresh anchors.",
-			Schema:      mcp.Schema{opID, expected},
+			Schema:      mcp.Schema{session, opID, expected},
 			Handler:     w((*catalog).update),
 		},
 		{
@@ -159,7 +163,7 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 			Schema: mcp.Schema{
 				{Name: "squash", Kind: B, Desc: "Land the whole session as one new commit on the user's branch instead of fast-forwarding to its checkpoints (default false)."},
 				{Name: "message", Kind: S, MaxLen: maxMessageChars, Desc: "Message of the squashed commit (squash only; default: a generic message)."},
-				opID, finishExpected,
+				session, opID, finishExpected,
 			},
 			Handler: w((*catalog).finishSession),
 		},
@@ -168,7 +172,7 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 			Description: "Close the session without merging: its workspace is removed and nothing reaches the user's branch. The session branch is kept, so the user can still merge it with git, unless delete_branch is true. The read tools then serve the user's checkout again.",
 			Schema: mcp.Schema{
 				{Name: "delete_branch", Kind: B, Desc: "Also delete the session branch (default false: it is kept so the work can still be merged by hand)."},
-				opID,
+				session, opID,
 			},
 			Handler: w((*catalog).abandon),
 		},
@@ -207,7 +211,7 @@ func argsDigest(tool string, a mcp.Args) string {
 // callOf is what a mutating call says about itself: its operation id, the
 // digest of its arguments, and the checkpoint it expects the session at.
 func callOf(tool string, a mcp.Args) repo.Call {
-	call := repo.Call{Op: a.String("operation_id"), Expect: a.String("expected_checkpoint")}
+	call := repo.Call{Op: a.String("operation_id"), Expect: a.String("expected_checkpoint"), Session: a.String("session_id")}
 	if call.Op != "" {
 		call.Digest = argsDigest(tool, a)
 	}
@@ -323,10 +327,15 @@ func (c *catalog) startSession(ctx context.Context, a mcp.Args) (mcp.Result, err
 		var b strings.Builder
 		b.WriteString(replayedText(a.String("operation_id"), fmt.Sprintf("session %s on branch %s was %s by that call", info.ID, info.Branch, verb)) + "\n")
 		fmt.Fprintf(&b, "Branch %s, made from %s at %s.\n", info.Branch, info.StartBranch, short(info.Base))
-		return c.finish("start_session", b.String(), 0, meta{
+		m := meta{
 			"session": info.ID, "branch": info.Branch, "start_branch": info.StartBranch,
 			"base": info.Base, "head": info.Head, "replayed": true, "complete": true,
-		}), nil
+		}
+		if info.SessionID != "" { // a receipt from an older version has none
+			fmt.Fprintf(&b, "session_id: %s\n", info.SessionID)
+			m["session_id"] = info.SessionID
+		}
+		return c.finish("start_session", b.String(), 0, m), nil
 	}
 	resumed := perr == nil && !fresh && prev.ID == info.ID
 	var b strings.Builder
@@ -336,13 +345,14 @@ func (c *catalog) startSession(ctx context.Context, a mcp.Args) (mcp.Result, err
 		fmt.Fprintf(&b, "Started session %s.\n", info.ID)
 	}
 	fmt.Fprintf(&b, "Branch %s, made from %s at %s; the session is at %s.\n", info.Branch, info.StartBranch, short(info.Base), short(info.Head))
+	fmt.Fprintf(&b, "session_id: %s\n", info.SessionID)
 	b.WriteString("Every tool now reads and edits the session workspace, not the user's checkout. Read files (again) before editing: their lines carry anchors like `12:abc|`. Nothing reaches the user's branch until finish_session.\n")
 	if len(info.Notes) > 0 {
 		b.WriteString("Notes:\n")
 		bullets(&b, info.Notes)
 	}
 	return c.finish("start_session", b.String(), 0, meta{
-		"session": info.ID, "branch": info.Branch, "start_branch": info.StartBranch,
+		"session": info.ID, "session_id": info.SessionID, "branch": info.Branch, "start_branch": info.StartBranch,
 		"base": info.Base, "head": info.Head, "resumed": resumed, "complete": true,
 	}), nil
 }
@@ -360,6 +370,7 @@ func (c *catalog) sessionStatus(ctx context.Context, _ mcp.Args) (mcp.Result, er
 	var b strings.Builder
 	fmt.Fprintf(&b, "Session %s on branch %s, made from %s at %s; now at %s, %d checkpoint(s) since the start.\n",
 		in.ID, in.Branch, in.StartBranch, short(in.Base), short(in.Head), st.Ahead)
+	fmt.Fprintf(&b, "session_id: %s\n", in.SessionID)
 	if len(st.RunsLater) > 0 {
 		b.WriteString(runsLaterHeading)
 		bullets(&b, st.RunsLater)
@@ -382,7 +393,7 @@ func (c *catalog) sessionStatus(ctx context.Context, _ mcp.Args) (mcp.Result, er
 		bullets(&b, st.Files)
 	}
 	m := meta{
-		"open": true, "session": in.ID, "branch": in.Branch, "start_branch": in.StartBranch, "head": in.Head,
+		"open": true, "session": in.ID, "session_id": in.SessionID, "branch": in.Branch, "start_branch": in.StartBranch, "head": in.Head,
 		"ahead": st.Ahead, "owner_moved": st.OwnerMoved, "owner_branch": st.OwnerBranch, "files": len(st.Files), "complete": true,
 	}
 	footerList(m, "runs_later", st.RunsLater)

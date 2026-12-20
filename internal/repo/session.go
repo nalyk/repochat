@@ -51,7 +51,11 @@ type SessionOptions struct {
 // SessionInfo describes the open session.
 type SessionInfo struct {
 	ID, Branch, StartBranch, Base, Head, Workspace string
-	Created                                        time.Time
+	// SessionID is what a caller names the session by: 128 random bits, of
+	// which ID is the start. A session from before there were such names has
+	// only its ID.
+	SessionID string
+	Created   time.Time
 	// Replayed is set when the answer is the stored one of an earlier call
 	// with the same operation id.
 	Replayed bool
@@ -68,6 +72,7 @@ var ErrNoSession = errors.New("no session is open: call start_session")
 // sessionRecord is session.json.
 type sessionRecord struct {
 	ID          string    `json:"id"`
+	SessionID   string    `json:"session_id,omitempty"`
 	Branch      string    `json:"branch"`
 	StartBranch string    `json:"start_branch"`
 	Base        string    `json:"base"`
@@ -76,6 +81,14 @@ type sessionRecord struct {
 	AnchorKey   string    `json:"anchor_key"`  // base64 of 32 random bytes
 	LastUpdate  string    `json:"last_update"` // commit of the latest update from the owner's branch
 	SyncedWith  string    `json:"synced_with,omitempty"`
+}
+
+// name is what a caller names the session by.
+func (r *sessionRecord) name() string {
+	if r.SessionID != "" {
+		return r.SessionID
+	}
+	return r.ID
 }
 
 // Sessions manages the session of one repository. Every exported method
@@ -115,6 +128,7 @@ var errDamagedRecord = errors.New("session.json is damaged; start a new session 
 
 var (
 	sessionIDRe  = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	sessionKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	objectIDRe   = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 	digestRe     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	sparseConfig = []string{"-c", "core.sparseCheckout=true"}
@@ -300,9 +314,19 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 		return &info, nil
 	}
 	rec, err := s.readRecord()
-	damaged := fresh && errors.Is(err, errDamagedRecord)
+	damaged := fresh && errors.Is(err, errDamagedRecord) && call.Session == ""
 	if err != nil && !damaged {
 		return nil, err
+	}
+	// A start that names a session is about that one: it never makes another
+	// in its place, nor closes a different one.
+	if call.Session != "" && rec == nil {
+		return nil, fmt.Errorf("the session %s is not open; call start_session without session_id to open a new one (nothing was changed)", call.Session)
+	}
+	if rec != nil {
+		if err := checkSession(rec, call.Session); err != nil {
+			return nil, err
+		}
 	}
 	if rec != nil && !fresh {
 		if rec, err = s.ensure(ctx); err != nil {
@@ -383,7 +407,7 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 		s.notify("The checkout has uncommitted changes; they are not part of the session, which starts from the last commit.")
 	}
 
-	var id [4]byte
+	var id [16]byte
 	key := make([]byte, sessionKeySize)
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
@@ -392,7 +416,8 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 		return nil, err
 	}
 	rec = &sessionRecord{
-		ID:          hex.EncodeToString(id[:]),
+		ID:          hex.EncodeToString(id[:4]),
+		SessionID:   hex.EncodeToString(id[:]),
 		StartBranch: startBranch,
 		Base:        base,
 		Created:     time.Now().UTC().Truncate(time.Second),
@@ -974,7 +999,7 @@ func (s *Sessions) info(ctx context.Context, rec *sessionRecord) (*SessionInfo, 
 		return nil, err
 	}
 	return &SessionInfo{
-		ID: rec.ID, Branch: rec.Branch, StartBranch: rec.StartBranch, Base: rec.Base,
+		ID: rec.ID, SessionID: rec.name(), Branch: rec.Branch, StartBranch: rec.StartBranch, Base: rec.Base,
 		Head: head, Workspace: rec.Workspace, Created: rec.Created,
 	}, nil
 }
@@ -1007,6 +1032,9 @@ func (s *Sessions) readRecord() (*sessionRecord, error) {
 	}
 	key, kerr := base64.StdEncoding.DecodeString(rec.AnchorKey)
 	branchRe := `^repochat/\d{4}-\d{2}-\d{2}-` + regexp.QuoteMeta(rec.ID) + `$`
+	if rec.SessionID != "" && (!sessionKeyRe.MatchString(rec.SessionID) || !strings.HasPrefix(rec.SessionID, rec.ID)) {
+		return nil, damaged
+	}
 	if !sessionIDRe.MatchString(rec.ID) || !regexp.MustCompile(branchRe).MatchString(rec.Branch) ||
 		rec.Workspace != filepath.Join(s.dir, rec.ID, "w") || !objectIDRe.MatchString(rec.Base) ||
 		kerr != nil || len(key) != sessionKeySize || rec.StartBranch == "" || !SupportedName(rec.StartBranch) ||

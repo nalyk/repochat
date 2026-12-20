@@ -206,6 +206,9 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 	if rec == nil {
 		return nil, ErrNoSession
 	}
+	if err := checkSession(rec, call.Session); err != nil {
+		return nil, err
+	}
 	s.freshPolicy()
 	ws := s.ws
 	head, chain, err := s.chain(ctx, rec)
@@ -679,6 +682,9 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 	}
 	if rec == nil {
 		return nil, ErrNoSession
+	}
+	if err := checkSession(rec, call.Session); err != nil {
+		return nil, err
 	}
 	owner := s.owner
 	// A branch rewritten outside repochat is refused here as everywhere.
@@ -1292,6 +1298,9 @@ func (s *Sessions) AbandonCall(ctx context.Context, call Call, deleteBranch bool
 	if rec == nil {
 		s.closeWorkspace()
 		return false, ErrNoSession
+	}
+	if err := checkSession(rec, call.Session); err != nil {
+		return false, err
 	}
 	s.closeWorkspace()
 	s.plans = nil

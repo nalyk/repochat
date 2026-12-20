@@ -290,6 +290,9 @@ func (s *Sessions) UndoToCall(ctx context.Context, call Call, id string) (*Appli
 	if rec == nil {
 		return nil, ErrNoSession
 	}
+	if err := checkSession(rec, call.Session); err != nil {
+		return nil, err
+	}
 	s.freshPolicy()
 	ws := s.ws
 	head, chain, err := s.chain(ctx, rec)
