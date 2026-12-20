@@ -347,6 +347,7 @@ Ai găsit o breșă? Raporteaz-o privat; [`SECURITY.md`](SECURITY.md) (în engle
 ## Dezvoltare și unde se află proiectul
 
 ```bash
+make test             # toate testele; `go test ./...` simplu se oprește la 10 minute pe pachet, prea puțin pe un calculator lent
 make check            # vet, teste cu detectorul de curse, prima pornire în pseudo-terminal
 make fuzz             # fuzzing scurt pe validatorii de intrare
 make dist             # arhive pentru linux/darwin × amd64/arm64, cu sume de control

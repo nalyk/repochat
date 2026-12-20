@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -845,6 +846,10 @@ type wbWorld struct {
 	owner       string
 	areas       map[string]string // name → directory watched whole
 	stateParent string            // watched except for the state directory itself
+
+	// What git last answered, and the files it answered from; see gitRefs.
+	gitTree, files map[string]string
+	refs, status   string
 }
 
 type wbState struct {
@@ -885,26 +890,45 @@ func (w *wbWorld) take() wbState {
 		add(name, wbTree(t, d, nil))
 	}
 	add("state-parent", wbTree(t, w.stateParent, map[string]bool{"sessions": true}))
-	// This runs after every hostile call, some two thousand times. Each git
-	// process saved here counts where starting one is slow: one listing
-	// serves both views of the references, and HEAD is read from its file.
-	head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
-	if err != nil {
-		t.Fatal(err)
+	// git status answers from these files and from what gitRefs compares.
+	if changed := w.gitRefs(); changed || !maps.Equal(files, w.files) {
+		w.status = wbGit(t, w.owner, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
+		w.files = files
 	}
-	all := w.allRefs()
 	return wbState{
 		files:   files,
-		refs:    ownerRefs(all),
-		allRefs: all,
-		status:  wbGit(t, w.owner, "status", "--porcelain", "--untracked-files=all", "--ignored", "--ignore-submodules=none"),
-		headRef: string(head),
+		refs:    ownerRefs(w.refs),
+		allRefs: w.refs,
+		status:  w.status,
+		headRef: w.gitTree["HEAD"],
 	}
+}
+
+// gitRefs brings w.refs up to date and reports whether the owner's git
+// directory changed since the last call. The test looks some four thousand
+// times, so it asks git again only when a file git would answer from is
+// different: where starting a process is slow, asking every time took the
+// package past go test's ten minutes. Objects, logs and the directories of the
+// session worktrees are left out: neither the list of references nor the
+// status is read from them.
+func (w *wbWorld) gitRefs() (changed bool) {
+	w.t.Helper()
+	tree := wbTree(w.t, filepath.Join(w.owner, ".git"), map[string]bool{"objects": true, "logs": true, "worktrees": true})
+	if maps.Equal(tree, w.gitTree) {
+		return false
+	}
+	w.gitTree = tree
+	w.refs = wbGit(w.t, w.owner, "for-each-ref", "--format=%(refname) %(objectname)")
+	return true
 }
 
 // allRefs lists every reference, the session branches included.
 func (w *wbWorld) allRefs() string {
-	return wbGit(w.t, w.owner, "for-each-ref", "--format=%(refname) %(objectname)")
+	w.t.Helper()
+	if w.gitRefs() {
+		w.files = nil // the status has to be asked for again too
+	}
+	return w.refs
 }
 
 // ownerRefs leaves the session branches out of what allRefs lists.

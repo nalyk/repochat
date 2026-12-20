@@ -347,6 +347,7 @@ Start with `repochat doctor`.
 ## Development and where it stands
 
 ```bash
+make test             # every test; plain `go test ./...` stops at 10 minutes per package, too short on a slow machine
 make check            # vet, race-detector tests, first run through a pseudo-terminal
 make fuzz             # short fuzzing of the input validators
 make dist             # archives for linux/darwin × amd64/arm64, with checksums
