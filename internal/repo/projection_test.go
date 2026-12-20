@@ -402,11 +402,6 @@ func TestProjectPinned(t *testing.T) {
 		t.Errorf("after an edit: %+v, %v", next, err)
 	}
 
-	// Other patterns may match nothing, and do not stand in for the owner's.
-	o.PinnedToo = []string{"a.go", "nothing"}
-	if q, err := c.s.Project(bg, o, t.TempDir()); err != nil || !slices.Contains(q.Pinned, "a.go") || !slices.Equal(q.Replaced, []string{"a.go", "a_test.go"}) {
-		t.Errorf("more pins: %+v, %v", q, err)
-	}
 	o.Pinned = []string{"nothing/*"}
 	if _, err := c.s.Project(bg, o, t.TempDir()); err == nil {
 		t.Error("pins that match nothing were accepted")
@@ -523,7 +518,7 @@ func TestProjectPinnedMisses(t *testing.T) {
 		"a_test.go": "check\n", "old.txt": long, "old.bin": "\x00\x01", "vendor/old.txt": long, "big_check": long,
 	})
 	s, info := f.start(t, Options{})
-	o := ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: []string{"*_test.go"}, PinnedToo: []string{"vendor"}}
+	o := ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: []string{"*_test.go"}, Guarded: []string{"/vendor"}}
 	p, err := s.Project(bg, o, t.TempDir())
 	if err != nil || p.Omitted[OmitLongLine] != 3 || p.Omitted[OmitBinary] != 1 {
 		t.Fatalf("unchanged files: %+v, %v", p, err)
@@ -531,10 +526,62 @@ func TestProjectPinnedMisses(t *testing.T) {
 	o.Pinned = append(o.Pinned, "big_check")
 	var missed *UntestedError
 	dst := t.TempDir()
-	if _, err := s.Project(bg, o, dst); !errors.As(err, &missed) || !slices.Equal(missed.Files, []string{"big_check"}) {
+	if _, err := s.Project(bg, o, dst); !errors.As(err, &missed) || !slices.Equal(missed.Left, []string{"big_check"}) {
 		t.Errorf("a check that cannot be copied: %v", err)
 	}
 	if left := tree(t, dst); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
 	}
+}
+
+// A guarded file that the session added, changed or removed refuses the run.
+// One that came from the owner's branch does not, nor does what cannot be
+// copied from there.
+func TestProjectGuarded(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a_test.go": "check\n", "go.mod": "one\n", "vendor/v.go": "v\n", "in/vendor/x.go": "x\n", "a.go": "a\n"}, nil)
+	project := func(pinned ...string) error {
+		t.Helper()
+		info, err := c.s.Current(bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.s.Project(bg, ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: pinned, Guarded: []string{"go.mod", "/vendor"}}, t.TempDir())
+		return err
+	}
+	refused := func(want ...string) {
+		t.Helper()
+		var untested *UntestedError
+		if err := project("*_test.go"); !errors.As(err, &untested) || !slices.Equal(untested.Guarded, want) || len(untested.Left) > 0 {
+			t.Errorf("want %q refused: %v", want, err)
+		}
+		if err := project(); err != nil {
+			t.Errorf("without pins: %v", err)
+		}
+	}
+	c.replaceLine(t, "in/vendor/x.go", 1, "y")
+	if err := project("*_test.go"); err != nil {
+		t.Errorf("a directory that only has the name: %v", err)
+	}
+	c.replaceLine(t, "go.mod", 1, "two")
+	refused("go.mod")
+	if err := project("*_test.go", "/go.mod"); err != nil {
+		t.Errorf("one that the owner pins: %v", err)
+	}
+	// The owner commits the same, and a file that no job can have.
+	for rel, content := range map[string]string{"go.mod": "two\n", "logo.png": "\x89PNG\x00\x01", "sub/go.mod": "sub\n"} {
+		at := filepath.Join(c.f.dir, rel)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte(content), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(t, c.f.dir, "the owner's")
+	refused("go.mod")
+	if _, err := c.s.Update(bg); err != nil {
+		t.Fatal(err)
+	}
+	if err := project("*_test.go"); err != nil {
+		t.Errorf("after the update: %v", err)
+	}
+	c.replaceLine(t, "vendor/v.go", 1, "w")
+	refused("vendor/v.go")
 }

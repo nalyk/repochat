@@ -205,7 +205,7 @@ With `repochat --write --exec`, ChatGPT can ask to run commands that you declare
 argv    = ["go", "test", "-count=1", "{packages}"]   # a list; there is no shell
 network = "none"                       # or "job-local": a loopback of its own. There is no real network
 timeout = "10m"                        # up to 30m
-pinned  = ["*_test.go"]                # your check files, for pinned runs; go.mod, go.work and vendor always join them
+pinned  = ["*_test.go"]                # your check files, for pinned runs
 merge   = "required"                   # finish_session then wants a passed pinned run (default "optional")
 
 [task.test.args.packages]
@@ -227,7 +227,7 @@ repochat doctor            # runs a harmless program in the sandbox and says whe
 
 **What a job gets:** a copy of the checkpoint's files as ChatGPT sees them, so withheld files are missing and secret-looking values are masked; the Go installation, read-only; no network, no credentials, none of your other files. Everything it writes is deleted. Its output, masked like file content, goes to ChatGPT.
 
-**What a result means.** "command completed, exit 0" means only that, because the session can edit its own tests. A pinned run puts your files, from the commit the session started at, in place of the session's, and says "pinned checks passed". `go.mod`, `go.work` and `vendor` are always among them, so a session cannot take a package out of `./...` or change a vendored assertion. One that needs a new dependency therefore fails the pinned run; add it yourself and start a new session. A pinned run is refused when a file that the session changed cannot be in the copy, because the result would say nothing about it. Pin your own test helpers too, if tests rely on them.
+**What a result means.** "command completed, exit 0" means only that, because the session can edit its own tests. A pinned run puts your files, from the commit the session started at, in place of the session's, and says "pinned checks passed". A pinned run is refused when the session changed a `go.mod`, a `go.work` or `vendor`, because those decide which of your tests run and what they call, and when a file it changed cannot be in the copy: the result would not cover what you merge. For a new dependency, commit it on your branch yourself and let ChatGPT call `update_session`. Or merge without the check, with `repochat session finish` in a terminal. Pin your own test helpers too, if tests rely on them.
 
 **Limits**
 

@@ -27,11 +27,12 @@ type tool struct {
 // never through the repository.
 var tools = map[string]func(context.Context) (*tool, error){"go": goTool}
 
-// toolPins are the files that decide which of the owner's check files a
-// program runs, and what those call, as patterns. A pinned run takes them
-// from the owner too: a go.mod in a directory takes it out of "./...", and so
-// can a go.work; the functions that a test compares with can be in vendor.
-var toolPins = map[string][]string{"go": {"go.mod", "go.work", "vendor"}}
+// toolGuards are the files that decide which of the owner's check files a
+// program runs, and what those call, as patterns: a go.mod in a directory
+// takes it out of "./...", and so can a go.work; the functions that a test
+// compares with can be in vendor. They are not replaced, because the job
+// would then not see a change that a merge brings in.
+var toolGuards = map[string][]string{"go": {"go.mod", "go.work", "/vendor"}}
 
 const goRoot = "/go"
 
