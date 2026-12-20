@@ -16,7 +16,7 @@ func TestProtectedPathPatterns(t *testing.T) {
 		".woodpecker/build.yml", ".woodpecker.yml",
 		".drone.yml", ".travis.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml",
 		"Jenkinsfile", "JENKINSFILE",
-		".husky/pre-commit", ".husky", ".githooks/pre-push",
+		".repochat", ".repochat/tasks.toml", ".RepoChat/new", ".husky/pre-commit", ".husky", ".githooks/pre-push",
 		".gitmodules", "sub/.gitmodules", ".gitattributes", "a/b/.gitattributes", ".GitAttributes",
 		".repochatignore", "deep/dir/.repochatignore", ".RepoChatIgnore",
 		// Characters a case-insensitive or HFS+ file system treats as the
@@ -29,7 +29,7 @@ func TestProtectedPathPatterns(t *testing.T) {
 		}
 	}
 	allowed := []string{
-		"README.md", ".github/CODEOWNERS", ".github/ISSUE_TEMPLATE/bug.md", "docs/.github/workflows/x.yml",
+		"README.md", ".repochat.md", "docs/.repochat/tasks.toml", ".github/CODEOWNERS", ".github/ISSUE_TEMPLATE/bug.md", "docs/.github/workflows/x.yml",
 		"sub/.gitlab-ci.yml", "sub/Jenkinsfile", ".gitlab/issue_templates/x.md", ".gitignore",
 		"src/husky/x", "my.gitattributes", ".gitattributes.bak", "workflows/ci.yml", ".travis.yml.example",
 	}
