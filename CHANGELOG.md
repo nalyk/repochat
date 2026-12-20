@@ -10,6 +10,10 @@ Proiect: [`nalyk/repochat`](https://github.com/nalyk/repochat)
 
 - Un repochat oprit brusc în timpul unei modificări lasă blocat indexul git al sesiunii. Următoarea pornire cu `--write` așteaptă acum, cel mult un minut, până când lock-ul poate fi considerat abandonat, spune asta și pornește singură. Înainte refuza, iar cu un spațiu de lucru curat dădea o eroare git neexplicată. Un lock mai nou de un minut nu este șters niciodată.
 
+## Nelansat: identitatea sesiunii
+
+- Fiecare sesiune are un `session_id` de 128 de biți aleatori, arătat de `start_session` și `session_status`. Apelurile care schimbă ceva îl pot primi; dacă numește altă sesiune decât cea deschisă, apelul este refuzat și nu schimbă nimic. Numele ramurilor rămân ca înainte, iar o sesiune deschisă de o versiune anterioară merge mai departe. După actualizare, apasă Refresh tools în ChatGPT ca parametrul să apară.
+
 ## Nelansat: `.repochat/` este protejat
 
 - O sesiune nu mai poate crea sau schimba nimic în `.repochat/`. Acolo proprietarul va declara ce sarcini poate rula execuția izolată, care nu există încă.

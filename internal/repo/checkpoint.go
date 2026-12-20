@@ -283,7 +283,7 @@ func (s *Sessions) UndoToCall(ctx context.Context, call Call, id string) (*Appli
 		return nil, err
 	}
 	defer release()
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, call.Session)
 	if err != nil {
 		return nil, err
 	}

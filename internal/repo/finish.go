@@ -199,7 +199,7 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 		return nil, err
 	}
 	defer release()
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, call.Session)
 	if err != nil {
 		return nil, err
 	}
@@ -673,7 +673,7 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 		fin.Replayed = true
 		return &fin, nil
 	}
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, call.Session)
 	if err != nil {
 		return nil, err
 	}
@@ -1292,6 +1292,9 @@ func (s *Sessions) AbandonCall(ctx context.Context, call Call, deleteBranch bool
 	if rec == nil {
 		s.closeWorkspace()
 		return false, ErrNoSession
+	}
+	if err := checkSession(rec, call.Session); err != nil {
+		return false, err
 	}
 	s.closeWorkspace()
 	s.plans = nil

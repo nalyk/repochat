@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -120,6 +121,125 @@ func TestExpectedCheckpointRefusesAMovedSession(t *testing.T) {
 				t.Error("a refused call deleted the session branch")
 			}
 		})
+	}
+}
+
+// A call that names another session does nothing; the same call that names the
+// open one, or none, goes through.
+func TestSessionIDIsCheckedByEveryCall(t *testing.T) {
+	kinds := append(callKinds[:len(callKinds):len(callKinds)], callKinds[0])
+	kinds[len(kinds)-1].name = "abandon"
+	kinds[len(kinds)-1].run = func(c *changeFixture, _ *movedSession, call Call) error {
+		_, err := c.s.AbandonCall(bg, call, true)
+		return err
+	}
+	for _, k := range kinds {
+		t.Run(k.name, func(t *testing.T) {
+			m := newMovedSession(t)
+			c := m.c
+			if k.prep != nil {
+				k.prep(t, c)
+			}
+			info := c.info(t)
+			if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(info.SessionID) || info.SessionID[:8] != info.ID {
+				t.Fatalf("session_id %q of session %s", info.SessionID, info.ID)
+			}
+			ownerTip := gitCmd(t, c.f.dir, "rev-parse", "refs/heads/main")
+			wsBefore := wsState(t, c.ws.Root)
+			for _, other := range []string{strings.Repeat("0", 32), info.ID + strings.Repeat("0", 24), info.ID} {
+				err := k.run(c, m, Call{Session: other, Op: "op-other-session", Digest: strings.Repeat("a", 16)})
+				if err == nil || !strings.Contains(err.Error(), "another session is open") {
+					t.Fatalf("a call for session %s: %v", other, err)
+				}
+				if strings.Contains(err.Error(), info.SessionID) {
+					t.Errorf("the refusal names the open session: %v", err)
+				}
+			}
+			for _, bad := range []string{"x", strings.ToUpper(info.SessionID[:31]) + "G", info.SessionID + "0", "../" + info.ID} {
+				if err := k.run(c, m, Call{Session: bad}); err == nil || !strings.Contains(err.Error(), "is not a session id") {
+					t.Errorf("session_id %q: %v", bad, err)
+				}
+			}
+			if c.head(t) != m.second || wsState(t, c.ws.Root) != wsBefore || gitCmd(t, c.f.dir, "rev-parse", "refs/heads/main") != ownerTip {
+				t.Error("a refused call changed something")
+			}
+			if err := k.run(c, m, Call{Session: info.SessionID}); err != nil {
+				t.Errorf("a call for the open session: %v", err)
+			}
+		})
+	}
+}
+
+// A start that names a session acts on that one or on none.
+func TestStartNamingASession(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n"}, nil)
+	info := c.info(t)
+	other := Call{Session: strings.Repeat("0", 32)}
+	for _, fresh := range []bool{false, true} {
+		if _, err := c.s.StartCall(bg, other, fresh); err == nil || !strings.Contains(err.Error(), "another session is open") {
+			t.Errorf("fresh=%v for another session: %v", fresh, err)
+		}
+	}
+	if now := c.info(t); now.SessionID != info.SessionID {
+		t.Fatalf("session %s was replaced by %s", info.SessionID, now.SessionID)
+	}
+	if got, err := c.s.StartCall(bg, Call{Session: info.SessionID}, false); err != nil || !got.Resumed || got.SessionID != info.SessionID {
+		t.Errorf("resume by name: %+v, %v", got, err)
+	}
+	next, err := c.s.StartCall(bg, Call{Session: info.SessionID}, true)
+	if err != nil || next.SessionID == info.SessionID {
+		t.Fatalf("replace by name: %+v, %v", next, err)
+	}
+	if err := c.s.Abandon(bg, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, fresh := range []bool{false, true} {
+		if got, err := c.s.StartCall(bg, Call{Session: next.SessionID}, fresh); err == nil || !strings.Contains(err.Error(), "is not open") {
+			t.Errorf("fresh=%v for a closed session: %+v, %v", fresh, got, err)
+		}
+	}
+	if _, err := c.s.Current(bg); !errors.Is(err, ErrNoSession) {
+		t.Errorf("a refused start opened a session: %v", err)
+	}
+}
+
+// A session opened by a version without session ids goes by its short one.
+func TestSessionWithoutASessionID(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n"}, nil)
+	info := c.info(t)
+	file := filepath.Join(c.s.dir, sessionFile)
+	set := func(v any) {
+		t.Helper()
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(mustRead(t, file)), &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec["session_id"] = v; v == nil {
+			delete(rec, "session_id")
+		}
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(nil)
+	if now := c.info(t); now.SessionID != info.ID {
+		t.Errorf("session_id %q, want %q", now.SessionID, info.ID)
+	}
+	if _, err := c.s.UpdateCall(bg, Call{Session: info.ID}); err != nil {
+		t.Errorf("a call by the short id: %v", err)
+	}
+	if _, err := c.s.UpdateCall(bg, Call{Session: info.SessionID}); err == nil {
+		t.Error("an id the record does not hold was accepted")
+	}
+	for _, bad := range []string{"x", strings.Repeat("0", 32)} { // the second does not start with the ID
+		set(bad)
+		if _, err := c.s.Current(bg); !errors.Is(err, errDamagedRecord) {
+			t.Errorf("session_id %q in the record: %v", bad, err)
+		}
 	}
 }
 
@@ -1225,5 +1345,34 @@ func TestFreshStartRetryAfterACrashIsRefused(t *testing.T) {
 		if r.ID == "fresh-ok-0001" && (r.State != receiptDone || r.Session != info.ID) {
 			t.Errorf("receipt %+v", r)
 		}
+	}
+}
+
+// A call for another session does not even open this one's workspace, which
+// would restore its files and remove those that no checkpoint holds.
+func TestOtherSessionLeavesTheWorkspaceAlone(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n"}, nil)
+	info := c.info(t)
+	m := Change{Op: "create", Path: "b.txt", Text: "b\n"}
+	write(t, info.Workspace, "stray.txt", "not in a checkpoint\n")
+	write(t, info.Workspace, "a.txt", "changed behind repochat\n")
+	before := wsState(t, info.Workspace)
+	call := Call{Session: strings.Repeat("0", 32)}
+	for name, run := range map[string]func(s *Sessions) error{
+		"apply":   func(s *Sessions) error { _, err := s.ApplyCall(bg, call, "", []Change{m}, "m"); return err },
+		"undo":    func(s *Sessions) error { _, err := s.UndoToCall(bg, call, info.Head); return err },
+		"update":  func(s *Sessions) error { _, err := s.UpdateCall(bg, call); return err },
+		"finish":  func(s *Sessions) error { _, err := s.FinishCall(bg, call, false, ""); return err },
+		"abandon": func(s *Sessions) error { _, err := s.AbandonCall(bg, call, true); return err },
+		"start":   func(s *Sessions) error { _, err := s.StartCall(bg, call, true); return err },
+	} {
+		s := c.f.sessions(t, Options{}) // a process that has not opened it yet
+		if err := run(s); err == nil || !strings.Contains(err.Error(), "session") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := wsState(t, info.Workspace); got != before {
+			t.Errorf("%s changed the workspace:\n%s\nwas\n%s", name, got, before)
+		}
+		s.Close()
 	}
 }

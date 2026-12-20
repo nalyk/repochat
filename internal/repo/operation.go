@@ -22,6 +22,9 @@ type Call struct {
 	// Expect is the checkpoint the session must be at, as a hexadecimal
 	// prefix of 7 to 64 characters of its ID; "" for no check.
 	Expect string
+	// Session is the session the call is meant for, as SessionInfo.SessionID
+	// names it; "" for whichever is open.
+	Session string
 }
 
 var (
@@ -40,6 +43,9 @@ func validateCall(call Call) error {
 	if call.Expect != "" && !ExpectRe.MatchString(call.Expect) {
 		return fmt.Errorf("the expected checkpoint %q is not a checkpoint ID: give 7 to 64 hexadecimal characters of the ID that session_status shows (nothing was changed)", SanitizeLine(truncate(call.Expect, 40)))
 	}
+	if call.Session != "" && !sessionKeyRe.MatchString(call.Session) && !sessionIDRe.MatchString(call.Session) {
+		return fmt.Errorf("the session_id %q is not a session id: copy the one that start_session or session_status shows (nothing was changed)", SanitizeLine(truncate(call.Session, 40)))
+	}
 	if call.Op != "" {
 		if !OperationIDRe.MatchString(call.Op) {
 			return fmt.Errorf("the operation_id %q is not an operation id: give 8 to 64 letters, digits, dots, underscores or hyphens (nothing was changed)", SanitizeLine(truncate(call.Op, 40)))
@@ -49,6 +55,16 @@ func validateCall(call Call) error {
 		}
 	}
 	return nil
+}
+
+// checkSession refuses a call that names another session than the open one.
+// It does not say which one is open: a conversation that is behind has to look
+// at the session before it acts on it.
+func checkSession(rec *sessionRecord, want string) error {
+	if want == "" || want == rec.name() {
+		return nil
+	}
+	return errors.New("another session is open, not the one session_id names; another conversation may have started it. Call session_status and look at it before you act on it (nothing was changed)")
 }
 
 // checkExpected refuses a call made for a session that is no longer at the
