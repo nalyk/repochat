@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		supervise(dir)
 		os.Exit(0)
 	}
+	if dir := os.Getenv("JOBS_TEST_LAUNCHER"); dir != "" {
+		launch(dir)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -36,15 +40,7 @@ func TestMain(m *testing.M) {
 // file starts, and records how it went. It kills itself at the step whose
 // number is in JOBS_TEST_KILL.
 func supervise(dir string) {
-	kill, _ := strconv.Atoi(os.Getenv("JOBS_TEST_KILL"))
-	n := 0
-	step = func(name string) {
-		if n++; n == kill {
-			fmt.Print(name)
-			syscall.Kill(os.Getpid(), syscall.SIGKILL)
-			select {}
-		}
-	}
+	killAtStep()
 	check := func(err error) {
 		if err != nil {
 			fmt.Print("refused: ", err)
@@ -69,6 +65,18 @@ func supervise(dir string) {
 	check(c.Finish(Result{State: Completed}))
 	check(c.Close())
 	fmt.Print("finished")
+}
+
+func killAtStep() {
+	kill, _ := strconv.Atoi(os.Getenv("JOBS_TEST_KILL"))
+	n := 0
+	step = func(name string) {
+		if n++; n == kill {
+			fmt.Print(name)
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
+	}
 }
 
 func supervisor(dir, job string, env ...string) *exec.Cmd {

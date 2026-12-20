@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nalyk/repochat/internal/repo"
 )
 
 // TasksFile is where a repository declares its tasks. It is read from the
@@ -42,8 +44,9 @@ type Task struct {
 	Argv    []string // an element "{name}" stands for the values of an argument
 	Network string
 	Timeout time.Duration
-	// Pinned are patterns of files that a pinned run takes from the commit
-	// the session started at. Without any the task has no pinned run.
+	// Pinned are patterns, as in .repochatignore, of files that a pinned run
+	// takes from the commit the session started at: "*_test.go" at any depth,
+	// "/go.mod" at the root. Without any the task has no pinned run.
 	Pinned []string
 	Args   map[string]Arg
 }
@@ -138,7 +141,8 @@ func ParseTasks(data []byte) (map[string]*Task, error) {
 				return nil, err
 			}
 			for _, p := range task.Pinned {
-				if !pinnedRe.MatchString(p) || path.Clean(p) != p || path.IsAbs(p) || strings.HasPrefix(p, "..") {
+				rel := strings.TrimPrefix(p, "/")
+				if _, err := repo.CompileGlob(p); err != nil || !pinnedRe.MatchString(p) || path.Clean(rel) != rel || path.IsAbs(rel) || strings.HasPrefix(rel, "..") {
 					return nil, fail("%q is not a pattern of files in this repository", p)
 				}
 			}
