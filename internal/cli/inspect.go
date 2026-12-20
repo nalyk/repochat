@@ -61,7 +61,13 @@ func cmdTools(c *console, args []string) int {
 			return 1
 		}
 		defer ss.Close()
-		list = writeTools(r, ss, false, nil)
+		opts, done, err := execOptions(&s, ss, func(sessionNote) {})
+		if err != nil {
+			c.fail("%v", err)
+			return 1
+		}
+		defer done()
+		list = writeTools(r, ss, false, nil, opts...)
 	}
 	if *asJSON {
 		var payload []any
@@ -177,10 +183,17 @@ func cmdCall(c *console, args []string) int {
 		}
 		defer ss.Close()
 		record := terminalRecorder(c, &s, r, "")
-		srv = newWriteServer(r, ss, false, func(n sessionNote) {
+		report := func(n sessionNote) {
 			c.say("%s %s", c.amber("session"), repo.SanitizeLine(n.Note))
 			record(n)
-		})
+		}
+		opts, done, err := execOptions(&s, ss, report)
+		if err != nil {
+			c.fail("%v", err)
+			return 1
+		}
+		defer done()
+		srv = newWriteServer(r, ss, false, report, opts...)
 	}
 	out, err := serveScript(ctx, srv, script)
 	if err != nil {

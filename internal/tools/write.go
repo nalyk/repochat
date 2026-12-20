@@ -73,7 +73,8 @@ func changesSchema() map[string]any {
 }
 
 // NewWrite returns the tools of write mode: the 13 read tools, served from
-// the session workspace while a session is open, then the nine that edit.
+// the session workspace while a session is open, then the nine that edit, and
+// with WithJobs the four that run tasks.
 func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 	c := &catalog{src: served{s}, owner: owner, s: s}
 	for _, o := range opts {
@@ -102,7 +103,7 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 	finishExpected := expected
 	finishExpected.Desc = "Required. " + expected.Desc
 
-	return append(c.readTools(), []mcp.Tool{
+	list := append(c.readTools(), []mcp.Tool{
 		{
 			Name: "start_session", Title: "Start an editing session", Write: true,
 			Description: "Open a session for editing, or resume the open one. A session is a workspace on a new side branch, made from the commit the user's checkout is on; from then on every tool reads and edits that workspace, never the user's own checkout. Uncommitted changes in the user's checkout are not part of it.",
@@ -177,6 +178,10 @@ func NewWrite(owner *repo.Repo, s *repo.Sessions, opts ...Option) []mcp.Tool {
 			Handler: w((*catalog).abandon),
 		},
 	}...)
+	if c.jobs != nil {
+		list = append(list, c.execTools(w)...)
+	}
+	return list
 }
 
 // argsDigest identifies a call by its tool and arguments, whatever the order
@@ -567,7 +572,11 @@ func (c *catalog) finishSession(ctx context.Context, a mcp.Args) (mcp.Result, er
 	if info, err := c.currentInfo(ctx); err == nil {
 		branch = info.StartBranch
 	}
-	fin, err := c.s.FinishCall(ctx, callOf("finish_session", a), a.Bool("squash"), a.String("message"))
+	call, session := callOf("finish_session", a), ""
+	if c.jobs != nil {
+		session = c.gate(ctx, &call)
+	}
+	fin, err := c.s.FinishCall(ctx, call, a.Bool("squash"), a.String("message"))
 	if err != nil {
 		// Some of these say the checkout may be partly updated and how to
 		// recover: they reach the user whole.
@@ -575,7 +584,7 @@ func (c *catalog) finishSession(ctx context.Context, a mcp.Args) (mcp.Result, er
 	}
 	if fin.Replayed {
 		// The session that is open now, if any, is not the one that merged.
-		branch = "the user's branch"
+		branch, session = "the user's branch", a.String("session_id")
 	}
 	open, known := c.sessionOpen(ctx)
 	warnings := 0
@@ -596,7 +605,7 @@ func (c *catalog) finishSession(ctx context.Context, a mcp.Args) (mcp.Result, er
 	}
 	footerList(m, "runs_later", fin.RunsLater)
 	footerList(m, "file_list", fin.Files) // "files" is their number here
-	text := finishText(branch, fin, open, known)
+	text := finishText(branch, fin, c.checks(session, fin.Head), open, known)
 	if fin.Replayed {
 		text = replayedText(a.String("operation_id"), "the session was merged") + "\n" + text
 	}
@@ -626,7 +635,7 @@ func (c *catalog) sessionOpen(ctx context.Context) (open, known bool) {
 }
 
 // finishText is the result of a Finish: what needs telling first, first.
-func finishText(branch string, fin *repo.Finished, open, known bool) string {
+func finishText(branch string, fin *repo.Finished, checks string, open, known bool) string {
 	var warnings, notes []string
 	for _, n := range fin.Notes {
 		if strings.HasPrefix(n, "WARNING") {
@@ -667,7 +676,7 @@ func finishText(branch string, fin *repo.Finished, open, known bool) string {
 	if fin.Before != "" && fin.Commit != "" {
 		fmt.Fprintf(&b, "Full diff: `git diff %s %s` in the user's checkout.\n", fin.Before, fin.Commit)
 	}
-	b.WriteString("No checks were run: repochat cannot run commands yet.\n")
+	b.WriteString(checks)
 	if len(fin.RunsLater) > 0 {
 		b.WriteString(runsLaterHeading)
 		bullets(&b, fin.RunsLater)

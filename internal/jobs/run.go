@@ -127,7 +127,7 @@ func (r *Runner) Tasks(ctx context.Context, session string) (map[string]*Task, e
 // it would be started now.
 func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *repo.Projection, error) {
 	if !idRe.MatchString(ask.Session) {
-		return nil, nil, errors.New("give the session_id that start_session or session_status shows")
+		return nil, nil, errors.New("give the 32-character session_id that session_status shows; a session from an older repochat has a shorter one and cannot run tasks")
 	}
 	tasks, err := r.Tasks(ctx, ask.Session)
 	if err != nil {

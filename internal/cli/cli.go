@@ -50,6 +50,12 @@ func Main(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return cmdFiles(c, rest)
 	case "log":
 		return cmdLog(c, rest)
+	case "approve":
+		return cmdApprove(c, rest)
+	case "jobs":
+		return cmdJobs(c, rest)
+	case "tasks":
+		return cmdTasks(c, rest)
 	case "trust":
 		return cmdTrust(c, rest)
 	case "mcp-config":
@@ -128,6 +134,13 @@ unless you start it with --write.
   repochat tools --write / call --write   the write-mode tools, from the terminal
 
 %s
+  --exec                   with --write: ChatGPT can ask to run the tasks that .repochat/tasks.toml
+                           declares, on a masked copy, without network or credentials. Linux only.
+  repochat tasks [accept|revoke]   show that file and accept exactly its content, or take that back
+  repochat approve [CODE]          look at a job that waits and decide; each run is asked [--full]
+  repochat jobs [cancel CODE]      this repository's jobs, or stop one
+
+%s
   repochat mcp             the MCP server itself (stdio); what tunnel-client starts
   repochat mcp-config      configuration snippet for other MCP clients (Claude, Cursor, …)
   repochat install         copy this binary to ~/.local/bin
@@ -142,7 +155,7 @@ unless you start it with --write.
 Project: https://github.com/nalyk/repochat
 `, c.bold("RepoChat "+versionString()), c.bold("Everyday use"), c.bold("Commands"), c.bold("See what is exposed"),
 		c.bold("Control what is exposed (options for repochat, mcp, files, call, session)"),
-		c.bold("Write mode (options for repochat and mcp)"), c.bold("Plumbing"))
+		c.bold("Write mode (options for repochat and mcp)"), c.bold("Running tasks (experimental)"), c.bold("Plumbing"))
 }
 
 func printChatGPTHelp(c *console) {

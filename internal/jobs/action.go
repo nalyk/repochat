@@ -151,6 +151,9 @@ func (a *Action) complete() error {
 	return nil
 }
 
+// PolicyDigest names the isolation policy of a record.
+func PolicyDigest(a *Action) string { return digest([]byte(a.Policy)) }
+
 // Differences names the fields in which the two differ.
 func (a *Action) Differences(b *Action) (names []string) {
 	x, y := reflect.ValueOf(a).Elem(), reflect.ValueOf(b).Elem()

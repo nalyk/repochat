@@ -82,6 +82,7 @@ type session struct {
 	Write        bool `json:"write,omitempty"`
 	NewSession   bool `json:"new_session,omitempty"`
 	ConfirmMerge bool `json:"confirm_merge,omitempty"`
+	Exec         bool `json:"exec,omitempty"`
 	// GuidanceKey is guidance.Key of the tunnel, set by the launcher. It is
 	// never the tunnel ID itself.
 	GuidanceKey string `json:"guidance_key,omitempty"`
@@ -119,6 +120,7 @@ func sessionFlags(fs *flag.FlagSet, s *session) {
 // (repochat and mcp) take --new-session and --confirm-merge.
 func writeFlags(fs *flag.FlagSet, s *session, serving bool) {
 	fs.BoolVar(&s.Write, "write", false, "write mode: ChatGPT can change files in a session workspace on a side branch")
+	fs.BoolVar(&s.Exec, "exec", false, "with --write, experimental: ChatGPT can ask to run the tasks you accepted; you approve each run in a terminal")
 	if serving {
 		fs.BoolVar(&s.NewSession, "new-session", false, "with --write: start a new session instead of resuming the open one (the old branch is kept)")
 		fs.BoolVar(&s.ConfirmMerge, "confirm-merge", false, "with --write: finish_session does not merge; you merge with `repochat session finish`")
@@ -132,6 +134,8 @@ func (s *session) checkWrite() error {
 		return errors.New("--new-session only means something with --write")
 	case !s.Write && s.ConfirmMerge:
 		return errors.New("--confirm-merge only means something with --write")
+	case !s.Write && s.Exec:
+		return errors.New("--exec only means something with --write")
 	case s.Write && s.NoHistory:
 		return errors.New("--write and --no-history cannot be used together: every change is a checkpoint, and checkpoints are history")
 	}
@@ -183,6 +187,7 @@ func newSessions(r *repo.Repo, o repo.SessionOptions) (*repo.Sessions, error) {
 		return nil, err
 	}
 	o.StateDir = dir
+	o.Ended = sessionEnded(o.Notify)
 	return repo.NewSessions(r, o)
 }
 

@@ -163,7 +163,7 @@ Un set de modificări poate încheia un fișier `.go` cu `{"op":"format","path":
 - **`operation_id`** este un parametru opțional al lui `start_session`, `apply_changes`, `undo_to_checkpoint`, `update_session`, `finish_session` și `abandon_session`: de la 8 la 64 de caractere, litere, cifre, `.`, `_` sau `-`. Dacă un rezultat nu ajunge, modelul apelează din nou cu același id. Un apel repetat cu același id și exact aceleași argumente este raportat, nu repetat. Același id cu alte argumente este refuzat. Pentru un apel care face un checkpoint, înregistrarea este un trailer al commitului, `Repochat-Operation: <id> <digest>`. Pornirea, încheierea și abandonarea țin chitanțe în `operations.json`, în directorul de stare al repochat pentru acel repository, lângă `session.json`: se păstrează ultimele 64, iar chitanța unei încheieri care a început merge-ul nu se șterge niciodată. O chitanță răspunde unei reîncercări doar cât timp nu e deschisă altă sesiune: un id folosit din nou într-o sesiune ulterioară este refuzat, niciodată reluat în ea. O încheiere care a început merge-ul și nu și-a raportat rezultatul este refuzată la reîncercare, iar tu îți verifici checkout-ul de mână. Un `operations.json` deteriorat refuză orice apel care poartă un `operation_id`. Un id numește un singur apel, oricare ar fi instrumentul: un id folosit deja de alt instrument este refuzat, la fel și unul folosit de un undo sau update care n-a avut nimic de făcut.
 - **`expected_checkpoint`** are de la 7 la 64 de caractere hexazecimale, un prefix al checkpointului curent al sesiunii. Este opțional la `apply_changes`, `undo_to_checkpoint` și `update_session` și obligatoriu la `finish_session`, unde îl impune handlerul. Dacă sesiunea a avansat între timp, apelul este refuzat și nu se face nimic din ce a cerut. Ca orice apel, aplică întâi regulile tale actuale de excludere în spațiul de lucru al sesiunii, așa că un fișier pe care tocmai l-ai exclus iese din spațiul de lucru și atunci.
 - **`session_id`** are 32 de caractere hexazecimale care numesc o singură sesiune și nu se mai folosesc niciodată. Îl arată `start_session` și `session_status`. Este opțional la `start_session`, `apply_changes`, `undo_to_checkpoint`, `update_session`, `finish_session` și `abandon_session`. Un apel care numește altă sesiune decât cea deschisă este refuzat și nu schimbă nimic, așa că o conversație rămasă în urmă nu poate acționa asupra unei sesiuni pornite de alta. Nu este un secret și nu dă niciun drept. O sesiune deschisă de o versiune anterioară se numește prin cele 8 caractere ale ei.
-- Rezultatul unei sesiuni încheiate numește revizia adusă: capul sesiunii și commitul de la care a pornit sesiunea. Dă comanda pentru diff-ul complet, `git diff <înainte> <commit>`, de unde era ramura ta înainte de merge până unde e acum; merge în checkout-ul tău după un fast-forward și după un squash. `repochat session diff` cere o sesiune deschisă, deci rezultatul nu trimite la el. Spune și: „No checks were run: repochat cannot run commands yet.”
+- Rezultatul unei sesiuni încheiate numește revizia adusă: capul sesiunii și commitul de la care a pornit sesiunea. Dă comanda pentru diff-ul complet, `git diff <înainte> <commit>`, de unde era ramura ta înainte de merge până unde e acum; merge în checkout-ul tău după un fast-forward și după un squash. `repochat session diff` cere o sesiune deschisă, deci rezultatul nu trimite la el. Spune și ce verificări au rulat pe ea; fără `--exec`, asta e „No checks were run: this repochat was started without --exec.”
 - `repochat session diff` arată toată sesiunea așa cum ar aduce-o `finish_session`; `--checkpoint ID` arată un singur checkpoint, iar `--stat` doar rezumatul pe fișiere. Ieșirea are o limită; când e tăiată, spune asta și dă comanda git care arată restul.
 - `repochat session undo <checkpoint>` întreabă înainte să acționeze (`--yes` sare peste întrebare). Compară opțiunile cu care rulează această comandă (opțiunile de expunere, `.repochatignore`, configurația) cu cele cu care a fost adusă sesiunea la zi ultima dată, de obicei de partajare; partajarea nu trebuie să ruleze. Dacă diferă, e refuzat: rulează-l cu aceleași opțiuni ca partajarea. După ce trece această verificare, un undo la checkpointul curent nu face nimic.
 
@@ -193,6 +193,51 @@ Fiecare punct e acoperit de teste automate. Unul dintre ele trece fiecare instru
 - Fișierele binare, modurile fișierelor, symlink-urile și submodulele nu pot fi modificate.
 
 Compilarea cere Go 1.25 sau mai nou, ca pentru restul repochat.
+
+## Rularea sarcinilor (experimental)
+
+Cu `repochat --write --exec`, ChatGPT poate cere să ruleze comenzi pe care le-ai declarat tu, de exemplu testele. Aprobi fiecare rulare în parte în terminal, după ce vezi exact ce ar rula. Merge doar pe Linux, iar izolarea nu a fost încă verificată de nimeni din afara proiectului: tratează funcția ca experimentală.
+
+**Declară sarcinile** în `.repochat/tasks.toml` și comite fișierul. O sesiune nu îl poate schimba.
+
+```toml
+[task.test]
+argv    = ["go", "test", "-count=1", "{packages}"]   # o listă; nu există shell
+network = "none"                       # sau "job-local": un loopback propriu. Rețea reală nu există
+timeout = "10m"                        # cel mult 30m
+pinned  = ["*_test.go", "/go.mod"]     # fișierele tale de verificare, pentru rulările fixate
+merge   = "required"                   # finish_session cere atunci o rulare fixată trecută (implicit "optional")
+
+[task.test.args.packages]
+type    = "go-packages"                # ./..., ./dir sau ./dir/...
+default = "./..."
+```
+
+**Apoi**, într-un terminal, în repository:
+
+```bash
+repochat tasks accept      # citești fișierul și accepți exact conținutul lui; dacă se schimbă, ești întrebat din nou
+repochat --write --exec
+repochat approve           # în alt terminal, când o rulare așteaptă: ce ar rula, apoi da sau nu [--full]
+repochat jobs              # rulările acestui repository; repochat jobs cancel <cod> oprește una
+repochat doctor            # rulează un program inofensiv în sandbox și spune dacă merge aici
+```
+
+`approve` și `tasks accept` cer un terminal și nicio opțiune nu răspunde în locul tău. O aprobare acoperă o singură rulare a unei comenzi exacte pe un singur checkpoint, timp de zece minute; dacă se schimbă ceva înainte de pornire, nu rulează nimic. Cele patru instrumente adăugate sunt `list_tasks`, `run_task`, `job_status` și `cancel_job`. Apasă Refresh tools în ChatGPT după ce adaugi sau scoți `--exec`.
+
+**Ce primește o rulare:** o copie a fișierelor din checkpoint așa cum le vede ChatGPT, deci fără fișierele reținute și cu valorile care par secrete mascate; instalarea Go, doar pentru citire; fără rețea, fără credențiale, fără alte fișiere ale tale. Tot ce scrie se șterge. Ce afișează, mascat ca fișierele, ajunge la ChatGPT.
+
+**Ce înseamnă un rezultat.** „command completed, exit 0” înseamnă doar atât, pentru că sesiunea își poate modifica propriile teste. O rulare fixată pune fișierele tale, din commitul de la care a pornit sesiunea, în locul celor din sesiune și spune „pinned checks passed”.
+
+**Limite**
+
+- Sarcinile pot rula doar `go`. Modulele trebuie să fie în `vendor`: o rulare nu le poate descărca, iar cgo e oprit.
+- E nevoie de user namespaces fără privilegii, Landlock, seccomp și un cgroup v2 delegat utilizatorului tău. Dacă lipsește unul, nu rulează nimic; nu există un mod mai slab. Dacă `doctor` spune că niciun cgroup nu e delegat, pornește repochat cu `systemd-run --user --scope repochat --write --exec`.
+- Kernelul e comun cu rularea, deci o vulnerabilitate de kernel trece de izolare. O rulare poate folosi până la 4 GiB de memorie și toate procesoarele, până la limita ei de timp.
+- O rulare fixată care trece e o dovadă împotriva greșelilor și a testelor modificate, nu împotriva unui cod scris ca să înșele: codul rulează în același proces cu testele lui.
+- Valorile mascate pot schimba rezultatul unei verificări. Chitanța spune câte au fost.
+- `finish_session` impune `merge = "required"` doar cu `--exec`. În terminal, `repochat session finish` arată verificările și avertizează, iar tu hotărăști.
+- Rulările și ce au afișat rămân în directorul de stare al repochat până la 30 de zile după încheierea sesiunii lor.
 
 ## Ghidare de la proprietar (experimental)
 

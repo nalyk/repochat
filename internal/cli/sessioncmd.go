@@ -156,6 +156,7 @@ func cmdSession(c *console, args []string) int {
 		return undoCheckpoint(ctx, c, ss, st, undoTo, record)
 	}
 
+	sayChecks(ctx, c, ss, &st.Info)
 	into := repo.SanitizeLine(st.Info.StartBranch)
 	if !c.confirm(fmt.Sprintf("Merge into %s?", into), false) {
 		switch {

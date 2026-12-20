@@ -630,13 +630,13 @@ func TestFinishTextWhenTheBranchCannotBeRead(t *testing.T) {
 	fin := &repo.Finished{Commit: land, Files: []string{"a.txt"}, Notes: []string{
 		"WARNING: git reported the merge of " + land + " as done, but where main is now could not be read (boom); the session, its branch and its workspace are kept. Check the checkout with git status and git log.",
 	}}
-	text := finishText("main", fin, true, true)
+	text := finishText("main", fin, "", true, true)
 	if strings.Contains(text, "main is at") || !strings.Contains(text, "the merged commit is "+land[:12]) {
 		t.Fatalf("finish text:\n%s", text)
 	}
 	// Otherwise the branch position is known and stated.
 	fin.Notes = []string{"WARNING: git reported the merge as done, but main is at " + land + ", not at the merged commit x; kept."}
-	if text := finishText("main", fin, true, true); !strings.Contains(text, "main is at "+land[:12]) {
+	if text := finishText("main", fin, "", true, true); !strings.Contains(text, "main is at "+land[:12]) {
 		t.Fatalf("finish text:\n%s", text)
 	}
 }
@@ -891,7 +891,7 @@ func TestFinishHandoffNamesTheRevision(t *testing.T) {
 	_, am := f.must(t, "apply_changes", map[string]any{"changes": changesJSON(t, map[string]string{"op": "create", "path": "x.txt", "text": "x\n"})})
 	cp, _ := am["checkpoint"].(string)
 	text, m := f.must(t, "finish_session", map[string]any{"expected_checkpoint": cp, "operation_id": "fin-handoff-1"})
-	for _, want := range []string{"Merged revision: the session at ", "the session started at " + sm["base"].(string)[:12], "Full diff: `git diff ", "No checks were run: repochat cannot run commands yet."} {
+	for _, want := range []string{"Merged revision: the session at ", "the session started at " + sm["base"].(string)[:12], "Full diff: `git diff ", "No checks were run: this repochat was started without --exec."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("finish text lacks %q:\n%s", want, text)
 		}

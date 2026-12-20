@@ -10,7 +10,8 @@ import (
 // approved them, and ends them with the process.
 type Supervisor struct {
 	*Runner
-	// Report, when set, is told when a job has started or can no longer run.
+	// Report, when set, is told of a job that waits for the owner, and again
+	// when it has ended.
 	Report func(*Job)
 
 	ctx  context.Context
@@ -50,6 +51,9 @@ func (v *Supervisor) Attend(j *Job) {
 		return
 	}
 	v.attended[j.ID] = true
+	if v.Report != nil && j.State == Waiting {
+		v.Report(j)
+	}
 	v.wg.Go(func() {
 		j := v.follow(j)
 		v.mu.Lock()

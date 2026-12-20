@@ -52,9 +52,9 @@ func TestSupervisor(t *testing.T) {
 	if got := p.wait(one, j); got.State != Completed {
 		t.Fatalf("%s %s", got.State, got.Why)
 	}
-	for range 2 {
-		if got := <-told; got.State != Completed {
-			t.Errorf("told %s", got.State)
+	for _, want := range []State{Waiting, Waiting, Completed, Completed} {
+		if got := <-told; got.State != want {
+			t.Errorf("told %s, want %s", got.State, want)
 		}
 	}
 	// The same call later, with the session elsewhere, is the same job.

@@ -12,7 +12,14 @@ Proiect: [`nalyk/repochat`](https://github.com/nalyk/repochat)
 
 ## Nelansat: `.repochat/` este protejat
 
-- O sesiune nu mai poate crea sau schimba nimic în `.repochat/`. Acolo proprietarul va declara ce sarcini poate rula execuția izolată, care nu există încă.
+- O sesiune nu mai poate crea sau schimba nimic în `.repochat/`. Acolo proprietarul va declara ce sarcini poate rula execuția izolată.
+
+## Nelansat: rularea sarcinilor (experimental)
+
+- Cu `--write --exec`, doar pe Linux, ChatGPT poate cere să ruleze sarcinile declarate în `.repochat/tasks.toml`, după ce proprietarul acceptă exact acel fișier cu `repochat tasks accept`. Fiecare rulare se aprobă separat, în terminal, cu `repochat approve`; nu există `--yes` și niciun instrument nu poate aproba. Rularea primește o copie mascată a checkpointului, fără rețea, fără credențiale și fără alte fișiere. Dacă lipsește un strat de izolare, nu rulează nimic.
+- Instrumente noi, doar cu `--exec`: `list_tasks`, `run_task`, `job_status`, `cancel_job`. Comenzi noi: `repochat tasks`, `repochat approve`, `repochat jobs`. `repochat doctor` încearcă izolarea cu un program inofensiv.
+- Chitanța separă „command completed, exit 0” de „pinned checks passed”, care înseamnă că au rulat fișierele de verificare ale proprietarului. O sarcină cu `merge = "required"` face ca `finish_session` să refuze un checkpoint fără o rulare fixată trecută.
+- Limite: doar `go`, cu modulele în `vendor`. Izolarea nu a avut încă o verificare din afara proiectului.
 
 ## Nelansat: identitatea sesiunii
 

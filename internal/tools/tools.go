@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nalyk/repochat/internal/jobs"
 	"github.com/nalyk/repochat/internal/mcp"
 	"github.com/nalyk/repochat/internal/repo"
 )
@@ -65,8 +66,9 @@ func (f fixed) Repo(context.Context) (*repo.Repo, error) { return f.r, nil }
 // whose r is the repository of that call (see bind).
 type catalog struct {
 	src   Source
-	owner *repo.Repo     // the owner's checkout: write tool results, and errors of src
-	s     *repo.Sessions // write mode only
+	owner *repo.Repo       // the owner's checkout: write tool results, and errors of src
+	s     *repo.Sessions   // write mode only
+	jobs  *jobs.Supervisor // write mode with --exec only
 	// current is Sessions.Current; a test seam, nil in production.
 	current func(context.Context) (*repo.SessionInfo, error)
 	r       *repo.Repo // the repository of the current call
