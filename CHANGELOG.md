@@ -2,6 +2,10 @@
 
 Proiect: [`nalyk/repochat`](https://github.com/nalyk/repochat)
 
+## Nelansat: licența
+
+- Licența trece de la MIT la [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), `LicenseRef-MITNC-1.0`: textul de la [`the-shop/mitnc`](https://github.com/the-shop/mitnc), cu linia de copyright a proiectului. Versiunile publicate până aici rămân sub MIT pentru cine le-a obținut așa.
+
 ## Nelansat: instalarea
 
 - `install.sh`, pentru `curl | sh`: instalează ultimul release în `~/.local/bin`, fără root, după ce verifică arhiva cu `SHA256SUMS.txt`. Cât timp nu există niciun release, compilează ultima versiune cu `go install` și spune asta. La o sumă greșită sau la o descărcare eșuată nu instalează nimic și nu trece la compilare. Un script descărcat pe jumătate nu execută nimic.

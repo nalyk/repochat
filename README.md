@@ -374,4 +374,6 @@ Still not done:
 
 ## License
 
-MIT. `tunnel-client` is a separate program by OpenAI under Apache-2.0.
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), SPDX identifier `LicenseRef-MITNC-1.0`: MIT-style terms for everyone except Anthropic, PBC, its affiliates and the systems they operate. Section 2 of the license has the exact scope. Because it excludes a named company, it is a source-available license, not an open source one by the OSI definition. Versions published before this change were under MIT, and copies obtained under MIT keep those terms.
+
+`tunnel-client` is a separate program by OpenAI under Apache-2.0.
