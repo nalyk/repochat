@@ -111,6 +111,32 @@ func TestModulesAreTheOwners(t *testing.T) {
 	if err != nil || other[0] == entry[0] || other[3] == entry[3] {
 		t.Errorf("%q, %v", other, err)
 	}
+	// A damaged copy is made again, under the same record.
+	if err := os.Truncate(filepath.Join(other[0], "example.test/!dep/@v/v1.2.0.mod"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Equal(again, other) {
+		t.Errorf("after damage: %q, %v", again, err)
+	}
+	// What the owner commits later counts once the session has it.
+	later := cached(t, cache, "example.test/later", "v1.0.0", "package later\n")
+	if err := os.WriteFile(filepath.Join(p.dir, "go.sum"), []byte(string(sum)+later), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.git("commit", "-q", "-am", "a dependency")
+	if again, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Equal(again, other) {
+		t.Errorf("before the update: %q, %v", again, err)
+	}
+	p.edit(map[string]string{"go.sum": string(sum)})
+	if _, err := p.Sessions.Update(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Contains(names(t, updated[0]), "example.test/later/@v/v1.0.0.zip") {
+		t.Errorf("after the update: %q, %v", updated, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(p.state, "jobs", modulesPrefix+"tmp-*")); len(left) > 0 {
+		t.Errorf("left behind: %v", left)
+	}
 	// Copies go once nothing has used them for long.
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(entry[0], old, old); err != nil {
@@ -164,5 +190,49 @@ func TestModulesInAJob(t *testing.T) {
 	}
 	if _, out := p.run(p.ask("test"), Failed); !strings.Contains(out, "checksum mismatch") {
 		t.Errorf("%s", out)
+	}
+}
+
+// A copy never appears under the name of other content, and what a killed
+// repochat left goes after a day.
+func TestModuleCopiesAreWhole(t *testing.T) {
+	from, s := t.TempDir(), &Store{dir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(from, "a.mod"), []byte("module a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []moduleFile{{rel: "a.mod"}}
+	want, have, _, err := inventory(t.Context(), from, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "a.mod"), []byte("module b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.dir, modulesPrefix+want)
+	if err := s.stage(t.Context(), from, files, have, want, dir); err == nil {
+		t.Error("a file that changed after it was listed was copied")
+	}
+	if left, _ := os.ReadDir(s.dir); len(left) > 0 {
+		t.Errorf("left behind: %v", left)
+	}
+
+	old, fresh := filepath.Join(s.dir, modulesPrefix+"tmp-1"), filepath.Join(s.dir, modulesPrefix+"tmp-2")
+	for _, d := range []string{old, fresh} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ago := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(old, ago, ago); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pruneModules(time.Now().Add(-30 * 24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(old); !os.IsNotExist(err) {
+		t.Errorf("the old leftover is still there: %v", err)
+	}
+	if _, err := os.Lstat(fresh); err != nil {
+		t.Errorf("a copy that may be in the making is gone: %v", err)
 	}
 }

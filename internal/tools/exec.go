@@ -88,6 +88,9 @@ func (c *catalog) listTasks(ctx context.Context, a mcp.Args) (mcp.Result, error)
 			fmt.Fprintf(&b, "  argument %s: %s, default %q\n", arg, t.Args[arg].Type, t.Args[arg].Default)
 		}
 		fmt.Fprintf(&b, "  network: %s; time limit: %v\n", t.Network, t.Timeout)
+		if t.Modules {
+			b.WriteString("  modules: those in go.sum of the user's last commit in this session, as far as this computer's module cache has them\n")
+		}
 		if len(t.Pinned) > 0 {
 			fmt.Fprintf(&b, "  pinned files, for pinned=true: %q. Such a run is refused once the session has changed go.mod, go.work or vendor\n", t.Pinned)
 		}

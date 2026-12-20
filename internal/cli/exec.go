@@ -459,7 +459,7 @@ func cmdTasks(c *console, args []string) int {
 	c.say("Accepting it lets ChatGPT ask for these commands. Each run still needs `repochat approve`.")
 	for _, t := range tasks {
 		if t.Modules {
-			c.warn("modules = \"cache\": a job can read, and print to ChatGPT, the source of every module in this commit's go.sum, private ones too")
+			c.warn("modules = \"cache\": a job can read, and print to ChatGPT, the source of every module in your go.sum, private ones too, and those that you add to it and the session then gets with update_session")
 			break
 		}
 	}

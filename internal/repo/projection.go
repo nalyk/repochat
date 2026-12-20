@@ -201,6 +201,22 @@ func (s *Sessions) latest(ctx context.Context, rec *sessionRecord, head string) 
 // with that commit's ID. A file that the policy withholds, or that is not a
 // regular file, is an error; one that is not there is fs.ErrNotExist.
 func (s *Sessions) Base(ctx context.Context, session, rel string) (data []byte, commit string, err error) {
+	return s.owned(ctx, session, rel, func(rec *sessionRecord) (string, error) { return rec.Base, nil })
+}
+
+// Latest is Base for the last commit of the owner's branch that the session
+// contains: a later one than Base once the session was updated.
+func (s *Sessions) Latest(ctx context.Context, session, rel string) (data []byte, commit string, err error) {
+	return s.owned(ctx, session, rel, func(rec *sessionRecord) (string, error) {
+		head, _, err := s.chain(ctx, rec)
+		if err != nil {
+			return "", err
+		}
+		return s.latest(ctx, rec, head)
+	})
+}
+
+func (s *Sessions) owned(ctx context.Context, session, rel string, of func(*sessionRecord) (string, error)) (data []byte, commit string, err error) {
 	release, err := s.acquire()
 	if err != nil {
 		return nil, "", err
@@ -218,8 +234,11 @@ func (s *Sessions) Base(ctx context.Context, session, rel string) (data []byte, 
 	if err != nil {
 		return nil, "", err
 	}
-	data, err = s.reader().committed(ctx, pol, rec.Base, rel)
-	return data, rec.Base, err
+	if commit, err = of(rec); err != nil {
+		return nil, "", err
+	}
+	data, err = s.reader().committed(ctx, pol, commit, rel)
+	return data, commit, err
 }
 
 // Next is Base for the session that would be started now: the file as the

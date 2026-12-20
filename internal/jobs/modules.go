@@ -90,14 +90,14 @@ func escapeModule(s string) string {
 }
 
 // modules makes the modules that the owner's go.sum names available to a job,
-// and returns them as a Toolchain entry. Only the commit the session started
-// at says which: a line that a session adds could otherwise bring in any
-// module this computer has, a private one too. Nothing is downloaded. Go
-// checks every file against go.sum in the job.
+// and returns them as a Toolchain entry. Only the last commit of the owner's
+// that the session contains says which: a line that a session adds could
+// otherwise bring in any module this computer has, a private one too. Nothing
+// is downloaded. Go checks every file against go.sum in the job.
 func (r *Runner) modules(ctx context.Context, session string) ([]string, error) {
-	sum, _, err := r.Sessions.Base(ctx, session, "go.sum")
+	sum, _, err := r.Sessions.Latest(ctx, session, "go.sum")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errors.New(`the task has modules = "cache", and the commit this session started at has no go.sum`)
+		return nil, errors.New(`the task has modules = "cache", and your branch, as this session has it, has no go.sum`)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("go.sum: %w", err)
@@ -115,31 +115,24 @@ func (r *Runner) modules(ctx context.Context, session string) ([]string, error) 
 	}
 	cache := filepath.Join(strings.TrimSpace(string(out)), "cache", "download")
 
-	// First what would be copied, so that the same files are copied once.
-	h := sha256.New()
-	var have []string
-	var total int64
-	missing := 0
-	for _, f := range files {
-		sum, size, err := hashFile(ctx, filepath.Join(cache, filepath.FromSlash(f.rel)))
-		if errors.Is(err, fs.ErrNotExist) {
-			if !f.optional {
-				missing++
-			}
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the module cache: %w", err)
-		}
-		if total += size; total > maxModulesBytes {
-			return nil, fmt.Errorf("the modules in go.sum come to more than %d MiB", maxModulesBytes>>20)
-		}
-		have = append(have, f.rel)
-		fmt.Fprintf(h, "%s %s\n", sum, f.rel)
+	want, have, missing, err := inventory(ctx, cache, files)
+	if err != nil {
+		return nil, fmt.Errorf("the module cache: %w", err)
 	}
-	dir := filepath.Join(r.Store.dir, modulesPrefix+hex.EncodeToString(h.Sum(nil)))
+	dir := filepath.Join(r.Store.dir, modulesPrefix+want)
+	// A copy is used only as long as it is what its name says. One that a
+	// power cut or a half-done removal left is made again.
+	if _, err := os.Lstat(dir); err == nil {
+		if is, _, _, err := inventory(ctx, dir, files); ctx.Err() != nil {
+			return nil, ctx.Err()
+		} else if err != nil || is != want {
+			if err := r.Store.discard(dir); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		if err := r.Store.stage(ctx, cache, have, dir); err != nil {
+		if err := r.Store.stage(ctx, cache, files, have, want, dir); err != nil {
 			return nil, fmt.Errorf("copying modules: %w", err)
 		}
 	} else if err != nil {
@@ -160,14 +153,40 @@ func (r *Runner) modules(ctx context.Context, session string) ([]string, error) 
 	return []string{dir, modulesDir, what, digest}, nil
 }
 
-// stage copies files from one directory to dir, which appears whole.
-func (s *Store) stage(ctx context.Context, from string, files []string, dir string) error {
+// inventory identifies the content of those files that are in dir, and lists
+// them. missing counts the others, without the optional ones.
+func inventory(ctx context.Context, dir string, files []moduleFile) (id string, have []string, missing int, err error) {
+	h := sha256.New()
+	var total int64
+	for _, f := range files {
+		sum, size, err := hashFile(ctx, filepath.Join(dir, filepath.FromSlash(f.rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			if !f.optional {
+				missing++
+			}
+			continue
+		}
+		if err != nil {
+			return "", nil, 0, err
+		}
+		if total += size; total > maxModulesBytes {
+			return "", nil, 0, fmt.Errorf("the modules in go.sum come to more than %d MiB", maxModulesBytes>>20)
+		}
+		have = append(have, f.rel)
+		fmt.Fprintf(h, "%s %s\n", sum, f.rel)
+	}
+	return hex.EncodeToString(h.Sum(nil)), have, missing, nil
+}
+
+// stage copies files from one directory to dir, which appears whole and with
+// the content that want identifies, or not at all.
+func (s *Store) stage(ctx context.Context, from string, files []moduleFile, have []string, want, dir string) error {
 	tmp, err := os.MkdirTemp(s.dir, modulesPrefix+"tmp-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	for _, rel := range files {
+	for _, rel := range have {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -179,10 +198,29 @@ func (s *Store) stage(ctx context.Context, from string, files []string, dir stri
 			return err
 		}
 	}
+	if is, _, _, err := inventory(ctx, tmp, files); err != nil {
+		return err
+	} else if is != want {
+		return errors.New("the module cache changed meanwhile; try again")
+	}
 	if err := os.Rename(tmp, dir); err != nil {
 		if _, there := os.Lstat(dir); there == nil {
 			return nil // another process was faster
 		}
+		return err
+	}
+	return nil
+}
+
+// discard removes a copy. It loses its name first, so that a removal that is
+// cut off leaves nothing to be used.
+func (s *Store) discard(dir string) error {
+	tmp, err := os.MkdirTemp(s.dir, modulesPrefix+"tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := os.Rename(dir, filepath.Join(tmp, "old")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -223,12 +261,20 @@ func hashFile(ctx context.Context, name string) (sum string, size int64, err err
 	return hex.EncodeToString(h.Sum(nil)), size, err
 }
 
-// pruneModules removes copies that no job has used since.
+// pruneModules removes copies that no job has used since, and what a killed
+// repochat left of one that it was making or removing.
 func (s *Store) pruneModules(before time.Time) error {
 	old, err := filepath.Glob(filepath.Join(s.dir, modulesPrefix+"*"))
 	for _, d := range old {
-		if fi, serr := os.Lstat(d); serr == nil && fi.ModTime().Before(before) {
-			err = errors.Join(err, os.RemoveAll(d))
+		fi, serr := os.Lstat(d)
+		switch {
+		case serr != nil:
+		case strings.HasPrefix(filepath.Base(d), modulesPrefix+"tmp-"):
+			if time.Since(fi.ModTime()) > 24*time.Hour {
+				err = errors.Join(err, os.RemoveAll(d))
+			}
+		case fi.ModTime().Before(before):
+			err = errors.Join(err, s.discard(d))
 		}
 	}
 	return err
