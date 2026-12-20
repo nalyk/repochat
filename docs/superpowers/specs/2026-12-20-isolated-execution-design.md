@@ -1,8 +1,10 @@
 # Isolated execution: design
 
-2026-12-20 · status: **proposed, for review by Dots and decision by the owner** · [#9](https://github.com/nalyk/repochat/issues/9)
+2026-12-20 · status: **reviewed by Dots, for decision by the owner** · [#9](https://github.com/nalyk/repochat/issues/9)
 
-There is no code for this and none should be written until the entitlement test ([`docs/design/entitlement-test.md`](../../design/entitlement-test.md)) says GO and the owner has answered the [open decisions](#decisions-for-the-owner).
+There is no code for this yet. Two things come before it: the owner's go-ahead and answers to the [open decisions](#decisions-for-the-owner). The [entitlement test](../../design/entitlement-test.md) has no result: on 20 December 2026 the owner postponed its reduced run until launch ([#24](https://github.com/nalyk/repochat/issues/24)). Starting before it means accepting that repochat's write mode has been seen to work on one established Plus account only.
+
+Dots reviewed the first version on 20 December 2026 and set three conditions: launch from the approved record itself, spend an approval exactly once across crashes, and keep "the command completed" apart from "the patch was checked". They are written into [Approvals](#approvals), [Evidence](#evidence-what-a-passing-job-proves) and the [tests](#tests-that-must-exist-before-it-ships).
 
 This builds on the "Execution boundary (G1a)" section of the [CLI parity design](2026-11-25-cli-parity-design.md), which fixes the isolation layers, the projection, network profiles, resource limits, Go dependencies and receipts. Those stay as written there. This document adds what objection 2 in [Discussion #6](https://github.com/nalyk/repochat/discussions/6) asked for: who a session belongs to, what exactly an approval covers, and why a worktree is not a sandbox. Where the two differ, the [changes](#changes-to-the-parity-design) section says so.
 
@@ -86,24 +88,34 @@ task, task_digest     the accepted definition
 argv                  the final list, after arguments are filled in
 environment           the full list of names and values
 network, limits
-runner_digest         the repochat build and the sandbox policy version
-toolchain_digest
+sandbox_policy        the full policy: mounts, namespaces, Landlock and seccomp rules
+runner_digest         the repochat build
+toolchain             resolved path inside the job, version and digest
+evidence              session or pinned, with the pinned files' digest
 ```
 
 Fields are length-prefixed before hashing, so two different records cannot encode to the same bytes. Change any field and it is a different action that needs its own approval. In particular, a new checkpoint voids an approval given for the previous one.
 
 **The flow:**
 
-1. The model calls `run_task`. repochat computes the record and stores a request as `waiting`. Nothing runs.
+1. The model calls `run_task`. repochat builds the record, writes its bytes once to a file named by their digest, and stores a request as `waiting`. Nothing runs.
 2. The result tells the model that it is waiting for the owner, with the request's short code.
-3. `repochat approve` shows the task, the full argv, checkpoint, files changed since the base, network, limits and the code. The default answer is no. The display escapes control and invisible characters, as `repochat trust` does.
+3. `repochat approve` reads those bytes and shows what is in them: the task, the full argv, the resolved tool, the checkpoint, the files the job will see and those changed since the base, the network, the limits, the sandbox policy and the code. The policy is shown as a summary with its digest, and in full on request. The default answer is no. The display escapes control and invisible characters, as `repochat trust` does.
 4. On yes, the approval is written with the digest, a 10-minute expiry and a single use.
-5. The supervisor recomputes the digest immediately before the start, marks the approval used and flushes it to disk, and only then starts the job. A crash between the two loses the approval. It never runs twice.
-6. The model asks for the result with `job_status`.
+5. The supervisor reads the same bytes, checks their digest, and launches from the values in them. It never rebuilds the record from the request or the current settings.
+6. It compares the record with the present: the session and its checkpoint, the accepted task, the projection it has just built, the toolchain, its own build and the policy it can apply. Anything missing, unknown or different refuses the launch.
+7. It spends the approval, as described below, and only then starts the job.
+8. The model asks for the result with `job_status`.
+
+**Spending an approval** is one step that cannot be undone or repeated, whichever process tries it:
+
+- It is the exclusive creation of one file, named by the approval, holding the `job_id` and the supervisor's identity. The file and its directory are flushed to disk before anything starts. Of two supervisors, one creates the file and the other is refused.
+- Nothing ever deletes or reuses that file while the approval could still be valid. If the flush fails, or the state directory is on a filesystem where exclusive creation is not reliable, nothing runs.
+- The launcher reports over a pipe that `exec` succeeded, and the supervisor then records `running`. If that record is missing after a crash, the job is `unconfirmed`: the approval is spent, and the job may or may not have started. The receipt says exactly that. repochat kills the job's cgroup if it exists, and does not retry. Running again needs a new request and a new approval.
 
 Approval is never an MCP tool, and no tool result can trigger one. Without a terminal there is no approval and no execution; `--yes` does not exist here.
 
-**Too many questions is also a risk,** since people stop reading them. The proposed answer is a *grant*: the owner may approve "task `test`, this session, up to 20 runs or 1 hour", which fixes everything in the record except `checkpoint`, `projection_digest` and typed arguments. It is available only for tasks with network `none` or `job-local`. The sandbox makes this acceptable, because a job can reach nothing new whichever checkpoint it runs on. Every run under a grant still writes its own action record. This is [decision 2](#decisions-for-the-owner), because it relaxes "bound to the exact checkpoint".
+**Every run is approved. There are no standing grants in the first release.** Too many questions is also a risk, since people stop reading them. If the benchmark shows that cost, a limited grant can be designed then, as a separate change with its own review, because it would relax "bound to the exact checkpoint".
 
 ## The runner
 
@@ -128,6 +140,22 @@ The supervisor is part of the repochat process on the owner's machine. It prepar
 
 **What isolation does not cover.** A job can burn CPU up to its limit. It can print anything from the projection, which the model could already read. A kernel vulnerability defeats it, since the kernel is shared. The README must say this.
 
+## Evidence: what a passing job proves
+
+"The command exited with 0" and "the patch passed independent checks" are two different statements. The session can edit the tests, the Makefile and the code under test, so a pass from its own checkout shows only the first.
+
+| `evidence` | What ran | What the receipt says |
+|---|---|---|
+| `session` | the checkpoint as it is, with the session's own tests and build files | "command completed, exit 0" |
+| `pinned` | the checkpoint with the owner's check files laid over it | "pinned checks passed" |
+
+- **Pinned files** are named in the accepted task definition, for example existing `*_test.go` files and the build files. Their content comes from the session's base commit, never from the session. They are added after the projection is built, replace whatever the session has at those paths, and are read-only in the job. A file the session adds under a pinned pattern is left out and listed.
+- **The command** of a pinned task comes from the accepted definition and the pinned toolchain. It does not go through a Makefile or script that the session can edit.
+- **Every receipt** names the origin of each check, as base commit or session, the files pinned, the session files left out, and what masking removed: how many values and in which files. A check that read a masked file is marked as such.
+- **`finish_session`** shows both kinds separately. The owner may require a named pinned task before a merge; then only a `pinned` receipt for the exact checkpoint being merged counts. A `session` receipt, an older checkpoint, `lost` and `unconfirmed` do not.
+
+**The limit.** Pinned tests still run in the same process as the code they test. Hostile code can exit early with 0 or tamper with the test's result. So a pinned pass is evidence against mistakes and against edited tests, not proof against code written to deceive. The receipt and the README must say so. Checks that observe the program from outside its process are stronger, and a pinned task can be one.
+
 ## Tools
 
 | Tool | What it does |
@@ -142,16 +170,16 @@ They appear only with `repochat --write --exec`. Plain `--write` is unchanged. I
 `run_task` waits up to 45 s and then returns the `job_id`, as in the parity design. An `operation_id` repeated with the same arguments returns the same job; it never starts a second.
 
 ```
-waiting ──approve──▶ approved ──start──▶ running ──▶ passed | failed
-   │                    │                   ├──▶ timed_out | cancelled
-   └─▶ denied | expired └─▶ expired         └──▶ lost
+waiting ──approve──▶ approved ──spend──▶ spent ──exec──▶ running ──▶ completed | failed
+   │                    │                  │                ├──▶ timed_out | cancelled
+   └─▶ denied | expired └─▶ expired        └─▶ unconfirmed  └──▶ lost
 ```
 
-`lost` means that the supervisor stopped while the job ran. The cgroup is killed at the next start, and the result is unknown. It is never reported as passed or failed, and never repeated automatically.
+`lost` means that the supervisor stopped while the job ran. The cgroup is killed at the next start, and the result is unknown. It is never reported as completed or failed, and never repeated automatically. `unconfirmed` means that the approval was spent and no start was recorded. `completed` means exit 0 and nothing more; what it proves depends on the [evidence](#evidence-what-a-passing-job-proves).
 
 One job per session at a time. A second `run_task` is refused with the running `job_id`.
 
-The receipt is the one in the parity design, plus `session_id`, the action digest and how it was approved. The wording is fixed: "checked on a sanitized projection of checkpoint C". When values were masked, the result says how many, because masking can change an outcome. `finish_session` gives the latest receipt for the checkpoint it merges, or says that there is none.
+The receipt is the one in the parity design, plus `session_id`, the action digest and how it was approved. The wording is fixed: "checked on a sanitized projection of checkpoint C". When values were masked, the result says how many, because masking can change an outcome. `finish_session` gives the latest receipt of each kind for the checkpoint it merges, or says that there is none.
 
 ## Where it runs
 
@@ -173,11 +201,12 @@ Each starts a hostile program through the real launcher. Every denial has a cont
 3. **Network:** TCP, UDP and DNS to the host and beyond, host abstract and path sockets, and vsock all fail. Loopback works only in `job-local`.
 4. **Escape:** nested user namespaces, `io_uring`, `ptrace`, mount calls, `/proc` of the host, and symlinks and hard links in the projection.
 5. **Resources:** a fork bomb, memory, disk and inode exhaustion, endless output, and a child that outlives its parent all end with the job.
-6. **Approval:** each field of the record, changed alone, is refused. So are a second use, an expired approval, one from another session of the same repository, and a checkpoint that moved after the approval.
-7. **Crash:** the supervisor is killed at each state change; no approval is spent twice and no unknown result is reported as known.
+6. **Approval:** each field of the record, changed or removed alone, is refused. So are a second use, an expired approval, one from another session of the same repository, and a checkpoint, accepted task or toolchain that changed after the approval. What the terminal showed and what the launcher received are compared field by field.
+7. **One launch:** many supervisors race for one approval, and the job, which counts its own starts outside the sandbox through the test harness, starts at most once. The supervisor is then killed before and after every write, flush and start, and restarted: still at most one start, no automatic retry, `unconfirmed` whenever no start was recorded, and no unknown result reported as known.
 8. **Definitions:** a session that edits the Makefile or a test runs its edit only inside the boundary; one that edits `.repochat/tasks.toml` is refused.
 9. **False pass:** two different secrets that compare equal once masked; the result carries the masking count.
 10. **Fail closed:** with each isolation layer switched off in turn, nothing runs.
+11. **Evidence:** a session that weakens an existing test, adds a test file under a pinned pattern, or edits the Makefile passes its own run and fails or is reported by the pinned one. `finish_session` refuses a `session`, stale, `lost` or `unconfirmed` receipt where a pinned one is required.
 
 A CI job that cannot create the namespaces must fail, not skip.
 
@@ -187,6 +216,7 @@ A CI job that cannot create the namespaces must fail, not skip.
 - `.repochat/` joins the protected paths.
 - Execution has its own flag, `--exec`.
 - Approvals are new. The parity design relied on the host's per-tool approval.
+- Receipts separate `session` from `pinned` evidence, and `finish_session` can require the second.
 - `session_id` becomes explicit on execution tools.
 
 ## Alternatives rejected
@@ -202,7 +232,7 @@ A CI job that cannot create the namespaces must fail, not skip.
 | # | Question | Recommendation |
 |---|---|---|
 | 1 | Confirm the four decisions the parity design left open: one execution mode, input equal to the model's view, no execution without namespaces, 45 s wait? | Yes to all four. |
-| 2 | Allow grants (one task, one session, limited runs and time), or require an approval for every run? | Ship with every run approved. Add grants only if the benchmark shows that the questions cost more than they protect. |
+| 2 | Approve every run, with no standing grants in the first release? | Yes. Dots asks for the same. |
 | 3 | Task definitions in the repository, accepted in the terminal, or only in the owner's own configuration? | In the repository: they are reviewed with the code and still need acceptance. |
 | 4 | Is the launcher in our own Go code still the choice, knowing that it needs an outside security review? | Yes, with the review as a condition for leaving "experimental". |
 | 5 | Is Linux-only acceptable for the first version? | Yes. |
@@ -212,7 +242,7 @@ A CI job that cannot create the namespaces must fail, not skip.
 1. `session_id` on the existing tools, as an optional check.
 2. The launcher and tests 1 to 5 and 10, with no MCP tool.
 3. The projection, with its equivalence test.
-4. Task definitions, acceptance, approvals, and tests 6 to 8.
+4. Task definitions, acceptance, approvals, pinned evidence, and tests 6 to 9 and 11.
 5. The four tools and the Go profile, behind `--exec`, marked experimental.
 
 Each step is a separate PR, and step 2 stops the work if the boundary does not hold.
