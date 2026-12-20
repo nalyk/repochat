@@ -610,3 +610,20 @@ func TestDigestDir(t *testing.T) {
 		}
 	}
 }
+
+// An argument without a default is one that each run has to give.
+func TestArgumentWithoutDefault(t *testing.T) {
+	need(t)
+	p := newProject(t, map[string]string{TasksFile: "[task.list]\nargv = [\"probe\", \"nothing\", \"{packages}\"]\npinned = [\"*_test.go\"]\n\n[task.list.args.packages]\ntype = \"go-packages\"\n"})
+	for _, pinned := range []bool{false, true} {
+		ask := p.ask("list")
+		ask.Pinned = pinned
+		if _, err := p.Request(t.Context(), ask); err == nil {
+			t.Error("a run without the argument was accepted")
+		}
+		ask.Args = map[string][]string{"packages": {"./..."}}
+		if j, _ := p.run(ask, Completed); j.Action.Merge != MergeOptional {
+			t.Errorf("merge: %s", j.Action.Merge)
+		}
+	}
+}

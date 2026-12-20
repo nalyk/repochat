@@ -242,7 +242,7 @@ func (c *catalog) gate(ctx context.Context, call *repo.Call) {
 // checks is what a merge says about the checks that ran on it.
 func (c *catalog) checks(session, checkpoint string) string {
 	if c.jobs == nil {
-		return "No checks were run: this repochat was started without --exec.\n"
+		return "No checks are reported: this repochat was started without --exec.\n"
 	}
 	if session == "" {
 		return "Which checks ran is not known.\n"

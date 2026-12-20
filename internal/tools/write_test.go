@@ -891,7 +891,7 @@ func TestFinishHandoffNamesTheRevision(t *testing.T) {
 	_, am := f.must(t, "apply_changes", map[string]any{"changes": changesJSON(t, map[string]string{"op": "create", "path": "x.txt", "text": "x\n"})})
 	cp, _ := am["checkpoint"].(string)
 	text, m := f.must(t, "finish_session", map[string]any{"expected_checkpoint": cp, "operation_id": "fin-handoff-1"})
-	for _, want := range []string{"Merged revision: the session at ", "the session started at " + sm["base"].(string)[:12], "Full diff: `git diff ", "No checks were run: this repochat was started without --exec."} {
+	for _, want := range []string{"Merged revision: the session at ", "the session started at " + sm["base"].(string)[:12], "Full diff: `git diff ", "No checks are reported: this repochat was started without --exec."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("finish text lacks %q:\n%s", want, text)
 		}
