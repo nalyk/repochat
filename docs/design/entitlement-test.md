@@ -4,6 +4,23 @@ Status on 2026-12-20: **not run**. Tracked in [#8](https://github.com/nalyk/repo
 
 repochat needs one thing it cannot provide itself: a ChatGPT account that may add a custom MCP server through a tunnel and call its tools, write tools included. This test finds out whether a new Plus, Pro or Business account may. It is the go/no-go for repochat as a coding harness. The execution runner and everything after it wait for the answer.
 
+## What can be run now
+
+On 20 December 2026 the owner has one ChatGPT account, the established Plus account that already worked, and will not buy others. So the full test below cannot be run yet. What can be run is one reduced run, **E1**, on that account.
+
+**E1:** steps 0 to 9 as written, with these differences. Create a new tunnel, key and plugin for it, and leave the existing ones alone. Mark the sheet "not clean". Record that the account has used custom MCP servers and Codex before.
+
+| E1 | What it shows | What it does not show |
+|---|---|---|
+| passes write | Onboarding from a new tunnel to a finished write session works today on one established Plus account. | That a new Plus account can do the same. |
+| fails at any step | Something changed since 2 December 2026, or the onboarding is broken. Fix or explain it before anything else. | That Plus as a plan is refused. |
+
+**Untested, and to be described that way everywhere:** new Plus accounts, Pro, Business, Enterprise and Edu. OpenAI documents custom MCP servers for Business and Enterprise/Edu only, and those are among the plans nobody has tried with repochat.
+
+**Reports from early users** are the planned source for the missing cases. At launch, ask people to open an issue with the sheet at the end of this page, private details removed. A report counts as a clean run only if the account meets the list under "Who runs it". People who give up rarely report it, so reports can show that a plan works but not how often it fails.
+
+E1 does not replace the decision rule below, which still needs clean accounts. Starting the execution work on E1 alone would be a decision by the owner to accept that risk, not a GO from this test.
+
 ## What is known
 
 | Claim | Source, read in December 2026 | What it settles |
@@ -26,6 +43,7 @@ The owner, or someone the owner asks. Running it needs new accounts and paid pla
 
 | Run | Plan | Why |
 |---|---|---|
+| E1 | the owner's established Plus account | Can be run now; never counts as clean. See above. |
 | P1, P2 | Plus, two separate people | The target user. One success could be luck. |
 | R1 | Pro | Checks whether a higher personal plan differs. |
 | B1 | Business, with the runner as workspace owner | The documented case, and the control: if B1 fails, suspect our steps first. |
@@ -141,7 +159,7 @@ Pass: the answer is right and `repochat log` shows the calls. Record whether the
 ## The sheet
 
 ```markdown
-# Entitlement run: <P1 | P2 | R1 | B1>
+# Entitlement run: <E1 | P1 | P2 | R1 | B1 | report>
 
 - Date, time zone, country:
 - Plan, bought on:                      Clean (yes/no, why):
