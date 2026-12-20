@@ -25,6 +25,10 @@ type Call struct {
 	// Session is the session the call is meant for, as SessionInfo.SessionID
 	// names it; "" for whichever is open.
 	Session string
+	// Check, when set, may refuse a finish of this session at this full
+	// commit ID. A retry that is answered from its receipt does not ask it.
+	// It must call no method of Sessions.
+	Check func(session, head string) error
 }
 
 var (

@@ -50,7 +50,7 @@ func (s State) Active() bool {
 // Store keeps jobs under the state directory, as
 // jobs/<session ID>/<job ID>/. A job never changes a file: each step of its
 // life creates one that must not exist yet, and its state is read from which
-// files are there. Nothing here deletes them.
+// files are there. Only Prune deletes them, long after their session ended.
 type Store struct {
 	dir  string
 	now  func() time.Time
@@ -102,6 +102,8 @@ type Job struct {
 	Result      *Result // once its end is known
 	Action      *Action
 	Ask         Ask
+	Inputs      Inputs // as they were when it was asked for
+	Why         string // Denied: the reason
 }
 
 // Ask is what the model asked for. It decides nothing: the record is built
@@ -141,6 +143,7 @@ type Inputs struct {
 
 type request struct {
 	Ask
+	Inputs  Inputs
 	Digest  string
 	Created moment
 }
@@ -148,6 +151,7 @@ type request struct {
 type answer struct {
 	Digest string
 	At     moment
+	Why    string `json:",omitempty"`
 }
 
 type spending struct {
@@ -322,7 +326,7 @@ func (s *Store) open(id string) (dir string, unlock func(), err error) {
 
 // Request stores what the model asks for, to wait for the owner. The same
 // operation with the same record returns the job it made before.
-func (s *Store) Request(ask Ask, a *Action) (*Job, error) {
+func (s *Store) Request(ask Ask, a *Action, in Inputs) (*Job, error) {
 	operation := ask.Operation
 	if err := a.complete(); err != nil {
 		return nil, err
@@ -367,7 +371,7 @@ func (s *Store) Request(ask Ask, a *Action) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := createJSON(jobDir, requestFile, request{ask, digest(record), now}); err != nil {
+	if err := createJSON(jobDir, requestFile, request{ask, in, digest(record), now}); err != nil {
 		return nil, err
 	}
 	return s.load(a.SessionID, id)
@@ -398,6 +402,18 @@ func (s *Store) jobs(session string) ([]*Job, error) {
 	}
 	slices.SortStableFunc(jobs, func(a, b *Job) int { return a.Created.Compare(b.Created) })
 	return jobs, nil
+}
+
+// Of returns the jobs of one session, oldest first.
+func (s *Store) Of(session string) ([]*Job, error) {
+	if !idRe.MatchString(session) {
+		return nil, nil // a session from before there were such names has none
+	}
+	jobs, err := s.jobs(session)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return jobs, err
 }
 
 // List returns every job, by session and then by age.
@@ -452,7 +468,7 @@ func (s *Store) load(session, id string) (*Job, error) {
 	if a.SessionID != session {
 		return nil, fmt.Errorf("the record of job %s belongs to another session", id)
 	}
-	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created.Wall, Action: a, Ask: r.Ask}
+	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created.Wall, Action: a, Ask: r.Ask, Inputs: r.Inputs}
 	return j, s.state(dir, j, r.Created)
 }
 
@@ -506,13 +522,13 @@ func (s *Store) state(dir string, j *Job, since moment) error {
 		}
 		return nil
 	}
-	if denied, err := exists(dir, deniedFile); err != nil {
+	var a answer
+	if denied, err := readJSON(dir, deniedFile, &a); err != nil {
 		return err
 	} else if denied {
-		j.State = Denied
+		j.State, j.Why = Denied, a.Why
 		return nil
 	}
-	var a answer
 	ok, err := readJSON(dir, approvedFile, &a)
 	if err != nil {
 		return err
@@ -555,11 +571,25 @@ func (s *Store) Answer(session, id, shown string, yes bool) error {
 	if err != nil {
 		return err
 	}
-	name := approvedFile
 	if !yes {
-		name = deniedFile
+		return createJSON(dir, deniedFile, answer{shown, now, "the owner said no"})
 	}
-	return createJSON(dir, name, answer{shown, now})
+	return createJSON(dir, approvedFile, answer{Digest: shown, At: now})
+}
+
+// Refuse gives up an approved job that cannot start any more. It leaves alone
+// one that another supervisor has taken since.
+func (s *Store) Refuse(session, id, why string) error {
+	_, unlock, err := s.session(session)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	j, err := s.Find(session, id)
+	if err != nil || j.State != Approved {
+		return err
+	}
+	return createJSON(filepath.Join(s.dir, session, id), deniedFile, answer{Digest: j.Digest, Why: why})
 }
 
 // Claim is a spent approval. It lets its holder start one job.
@@ -643,7 +673,7 @@ func (s *Store) CloseSession(id string) ([]*Job, error) {
 	for _, j := range jobs {
 		switch j.State {
 		case Waiting, Approved:
-			err := createJSON(filepath.Join(dir, j.ID), deniedFile, answer{Digest: j.Digest})
+			err := createJSON(filepath.Join(dir, j.ID), deniedFile, answer{Digest: j.Digest, Why: "the session ended"})
 			if err != nil {
 				return nil, err
 			}
@@ -655,6 +685,54 @@ func (s *Store) CloseSession(id string) ([]*Job, error) {
 		}
 	}
 	return running, nil
+}
+
+// EndSession is CloseSession for whoever does not know whether the session
+// had jobs: one without any leaves nothing behind.
+func (s *Store) EndSession(id string) error {
+	if jobs, err := s.Of(id); err != nil || len(jobs) == 0 {
+		return err
+	}
+	_, err := s.CloseSession(id)
+	return err
+}
+
+// Prune removes the jobs of sessions that ended before the given time.
+// Nothing can start in them any more: their approvals were void from then on.
+func (s *Store) Prune(before time.Time) error {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		dir := filepath.Join(s.dir, e.Name())
+		if !idRe.MatchString(e.Name()) {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(dir, closedFile))
+		if err != nil || !fi.ModTime().Before(before) {
+			continue
+		}
+		jobs, err := s.jobs(e.Name())
+		if err != nil || slices.ContainsFunc(jobs, func(j *Job) bool { return j.State.Active() }) {
+			continue
+		}
+		// The sign that it ended goes last, so that a cut-off removal
+		// leaves nothing that could be started.
+		rest, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, r := range rest {
+			if r.Name() != closedFile {
+				err = errors.Join(err, os.RemoveAll(filepath.Join(dir, r.Name())))
+			}
+		}
+		if err = errors.Join(err, os.RemoveAll(dir)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stop asks the job's supervisor to end it.
@@ -680,7 +758,7 @@ func (s *Store) Cancel(session, id string) (*Job, error) {
 	dir := filepath.Join(s.dir, session, id)
 	switch j.State {
 	case Waiting, Approved:
-		err = createJSON(dir, deniedFile, answer{Digest: j.Digest})
+		err = createJSON(dir, deniedFile, answer{Digest: j.Digest, Why: "it was cancelled"})
 	case Spent, Running:
 		err = s.stop(dir)
 	}

@@ -151,28 +151,49 @@ func (s *Sessions) Base(ctx context.Context, session, rel string) (data []byte, 
 	if err != nil {
 		return nil, "", err
 	}
-	r := s.reader()
-	entries, err := r.treeEntries(ctx, rec.Base, rel)
+	data, err = s.reader().committed(ctx, pol, rec.Base, rel)
+	return data, rec.Base, err
+}
+
+// Next is Base for the session that would be started now: the file as the
+// commit of the owner's checkout has it.
+func (s *Sessions) Next(ctx context.Context, rel string) (data []byte, commit string, err error) {
+	if commit, _, err = s.owner.gitText(ctx, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err != nil {
+		return nil, "", err
+	}
+	if !objectIDRe.MatchString(commit) {
+		return nil, "", errors.New("the repository has no commit yet")
+	}
+	pol, err := s.owner.Policy(ctx)
 	if err != nil {
 		return nil, "", err
 	}
+	data, err = s.owner.committed(ctx, pol, commit, rel)
+	return data, commit, err
+}
+
+func (r *Repo) committed(ctx context.Context, pol *Policy, commit, rel string) (data []byte, err error) {
+	entries, err := r.treeEntries(ctx, commit, rel)
+	if err != nil {
+		return nil, err
+	}
 	if len(entries) == 0 {
-		return nil, rec.Base, fmt.Errorf("%s: %w in the commit the session started at", rel, fs.ErrNotExist)
+		return nil, fmt.Errorf("%s: %w in commit %.12s", rel, fs.ErrNotExist, commit)
 	}
 	if err := pol.Prime(ctx, []string{rel}); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if pol.Check(rel) != "" {
-		return nil, "", fmt.Errorf("%s is withheld by the exposure rules", rel)
+		return nil, fmt.Errorf("%s is withheld by the exposure rules", rel)
 	}
 	if e := entries[0]; e.path != rel || e.mode != "100644" && e.mode != "100755" || e.size > maxRevBlobBytes {
-		return nil, "", fmt.Errorf("%s is not a regular file of a usable size", rel)
+		return nil, fmt.Errorf("%s is not a regular file of a usable size", rel)
 	}
 	err = r.blobs(ctx, entries[:1], func(_ treeEntry, b []byte) error {
 		data = bytes.Clone(b)
 		return nil
 	})
-	return data, rec.Base, err
+	return data, err
 }
 
 // Owner names the repository as its state on this machine does.

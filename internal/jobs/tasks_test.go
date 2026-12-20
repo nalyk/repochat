@@ -206,3 +206,26 @@ func FuzzParseTasks(f *testing.F) {
 		}
 	})
 }
+
+func TestRequiredTask(t *testing.T) {
+	const head = "[task.a]\nargv = [\"go\", \"{p}\"]\n"
+	const arg = "[task.a.args.p]\ntype = \"go-packages\"\n"
+	good := head + "pinned = [\"*_test.go\"]\nmerge = \"required\"\n" + arg + "default = \"./...\"\n"
+	tasks, err := ParseTasks([]byte(good))
+	if err != nil || !tasks["a"].Required {
+		t.Fatalf("%+v, %v", tasks["a"], err)
+	}
+	optional, err := ParseTasks([]byte(strings.Replace(good, "required", "optional", 1)))
+	if err != nil || optional["a"].Required || optional["a"].Digest() == tasks["a"].Digest() {
+		t.Errorf("%+v, %v", optional["a"], err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "required", "yes", 1),
+		strings.Replace(good, "pinned = [\"*_test.go\"]\n", "", 1),
+		strings.Replace(good, "default = \"./...\"\n", "", 1),
+	} {
+		if _, err := ParseTasks([]byte(bad)); err == nil {
+			t.Errorf("accepted\n%s", bad)
+		}
+	}
+}

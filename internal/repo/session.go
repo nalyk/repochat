@@ -46,6 +46,10 @@ type SessionOptions struct {
 	// other exposure options. A terminal command that writes (undo) uses it:
 	// its options may differ from the share's, and a resync would fight it.
 	NoResync bool
+	// Ended, when set, is told the SessionID of a session that was finished,
+	// abandoned or replaced. It is called under the lock that every method of
+	// Sessions takes, so it must call none of them.
+	Ended func(session string)
 }
 
 // SessionInfo describes the open session.
@@ -392,6 +396,7 @@ func (s *Sessions) StartCall(ctx context.Context, call Call, fresh bool) (*Sessi
 		if err := os.Remove(filepath.Join(s.dir, sessionFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
+		s.ended(rec)
 		if werr != nil {
 			s.notify(fmt.Sprintf("The previous session's branch %s is kept. Its workspace could not be removed (%v); what is left of it lies under repochat's state directory.", rec.Branch, werr))
 		} else {
@@ -1000,6 +1005,12 @@ func (s *Sessions) checkOwnerIgnore() error {
 		return errors.New("the repository's .repochatignore is not a regular file (a symbolic link, or a directory); refusing to run a session without the policy it defines")
 	}
 	return nil
+}
+
+func (s *Sessions) ended(rec *sessionRecord) {
+	if s.opts.Ended != nil {
+		s.opts.Ended(rec.name())
+	}
 }
 
 // info describes rec, with the branch's current commit.

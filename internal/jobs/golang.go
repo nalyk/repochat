@@ -20,6 +20,7 @@ type tool struct {
 	program string   // path in the job
 	dirs    []string // as Action.Toolchain
 	env     []string
+	check   []string // arguments with which it does nothing and exits with 0
 }
 
 // tools are the programs a task can name. Each is resolved on this machine,
@@ -55,6 +56,7 @@ func goTool(ctx context.Context) (*tool, error) {
 	}
 	return &tool{
 		program: goRoot + "/bin/go",
+		check:   []string{"version"},
 		dirs:    []string{root, goRoot, version, sum},
 		env: []string{
 			"CGO_ENABLED=0", "GOCACHE=/tmp/go-cache", "GOENV=off", "GOPATH=/tmp/gopath", "GOPROXY=off",

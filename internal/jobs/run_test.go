@@ -108,7 +108,7 @@ func newRunner(dir, state string) (*Runner, error) {
 func probeTool(dir string) func(context.Context) (*tool, error) {
 	return func(ctx context.Context) (*tool, error) {
 		sum, err := digestDir(ctx, dir)
-		return &tool{program: "/probe/probe", dirs: []string{dir, "/probe", "test", sum}}, err
+		return &tool{program: "/probe/probe", dirs: []string{dir, "/probe", "test", sum}, check: []string{"nothing"}}, err
 	}
 }
 

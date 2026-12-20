@@ -689,6 +689,11 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 	if err := checkExpectedPlain(head, call.Expect); err != nil {
 		return nil, err
 	}
+	if call.Check != nil {
+		if err := call.Check(rec.name(), head); err != nil {
+			return nil, finishRefused("%w", err)
+		}
+	}
 
 	// 1. Something to merge.
 	if head == rec.Base {
@@ -890,6 +895,7 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 	if err := os.Remove(filepath.Join(s.dir, sessionFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		fin.Notes = append(fin.Notes, "The session record could not be deleted; the next call reports the session as broken, and --new-session starts another.")
 	}
+	s.ended(rec)
 	s.finishReceipt(call, rec.ID, fin)
 	return fin, nil
 }
@@ -1322,6 +1328,7 @@ func (s *Sessions) AbandonCall(ctx context.Context, call Call, deleteBranch bool
 		return false, fmt.Errorf("the session workspace was removed, but its record could not be deleted: %v", pathErrCause(err))
 	}
 	// The session is closed from here on, whatever became of its branch.
+	s.ended(rec)
 	var failure error
 	if berr != nil {
 		failure = fmt.Errorf("the session was abandoned, but its branch was not deleted. %v", berr)

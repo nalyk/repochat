@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -98,12 +99,18 @@ var runnerDigest = sync.OnceValues(func() (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), err
 })
 
+// Why a session has no tasks.
+var (
+	ErrNoTasks     = errors.New("nothing to run")
+	ErrNotAccepted = errors.New("the owner has not accepted the tasks")
+)
+
 // Tasks returns the tasks the owner accepted, read from the commit the
 // session started at.
 func (r *Runner) Tasks(ctx context.Context, session string) (map[string]*Task, error) {
 	data, commit, err := r.Sessions.Base(ctx, session, TasksFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("there is no %s in the commit this session started at, so there is nothing to run", TasksFile)
+		return nil, fmt.Errorf("there is %w: no %s in the commit this session started at", ErrNoTasks, TasksFile)
 	}
 	if err != nil {
 		return nil, err
@@ -111,7 +118,7 @@ func (r *Runner) Tasks(ctx context.Context, session string) (map[string]*Task, e
 	if ok, err := r.Store.Accepted(r.Sessions.Owner(), data); err != nil {
 		return nil, err
 	} else if !ok {
-		return nil, fmt.Errorf("the owner has not accepted %s as it is in commit %.12s", TasksFile, commit)
+		return nil, fmt.Errorf("%w: %s as it is in commit %.12s. Ask the user to review it with `repochat tasks accept` in a terminal, in this repository", ErrNotAccepted, TasksFile, commit)
 	}
 	return ParseTasks(data)
 }
@@ -178,6 +185,40 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 	return a, p, nil
 }
 
+// Check runs the program of a task, doing nothing, the way a job would run.
+// Nothing about this machine is inferred: an error is why jobs cannot run.
+func (r *Runner) Check(ctx context.Context, program string) error {
+	find := tools[program]
+	if find == nil {
+		return fmt.Errorf("jobs cannot run %s; they can run go", program)
+	}
+	t, err := find(ctx)
+	if err != nil {
+		return err
+	}
+	work, done, err := r.Store.scratch()
+	if err != nil {
+		return err
+	}
+	defer done()
+	a := &Action{
+		Argv: append([]string{t.program}, t.check...), Env: append([]string{"HOME=" + sandbox.HomeDir, "TMPDIR=/tmp"}, t.env...),
+		Network: NetworkNone, Limits: limits(time.Minute), Toolchain: t.dirs,
+	}
+	s, err := a.spec(work)
+	if err != nil {
+		return err
+	}
+	res, err := sandbox.Run(ctx, s)
+	if err != nil {
+		return err
+	}
+	if !res.OK() {
+		return fmt.Errorf("%s does not work in a job: exit %d %s", program, res.ExitCode, res.Signal)
+	}
+	return nil
+}
+
 const scratchPrefix = ".files-"
 
 // scratch makes a directory for a job's files. done removes it. One that a
@@ -212,18 +253,31 @@ func (s *Store) scratch() (dir string, done func(), err error) {
 }
 
 // Request builds the record of a job and stores it, to wait for the owner.
-// Nothing runs.
+// Nothing runs. The same ask again returns the job it made, even when the
+// session has moved since.
 func (r *Runner) Request(ctx context.Context, ask Ask) (*Job, error) {
+	if len(ask.Args) == 0 {
+		ask.Args = nil
+	}
+	made, err := r.Store.Of(ask.Session)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range made {
+		if j.Operation == ask.Operation && reflect.DeepEqual(j.Ask, ask) {
+			return j, nil
+		}
+	}
 	work, done, err := r.Store.scratch()
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	a, _, err := r.build(ctx, ask, work)
+	a, p, err := r.build(ctx, ask, work)
 	if err != nil {
 		return nil, err
 	}
-	return r.Store.Request(ask, a)
+	return r.Store.Request(ask, a, inputs(p))
 }
 
 // Launch starts an approved job and returns when it has ended. An error means
@@ -259,14 +313,18 @@ func (r *Runner) Launch(ctx context.Context, session, id string) (*Job, error) {
 	return r.Store.Find(session, id)
 }
 
+func inputs(p *repo.Projection) Inputs {
+	return Inputs{
+		Files: len(p.Files), Masked: p.Masked, MaskedFiles: p.MaskedFiles, Omitted: p.Omitted,
+		Pinned: p.Pinned, Replaced: p.Replaced, LeftOut: p.LeftOut,
+	}
+}
+
 func (r *Runner) supervise(ctx context.Context, c *Claim, work string, p *repo.Projection) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go c.watch(ctx, cancel)
-	end := Result{Inputs: Inputs{
-		Files: len(p.Files), Masked: p.Masked, MaskedFiles: p.MaskedFiles, Omitted: p.Omitted,
-		Pinned: p.Pinned, Replaced: p.Replaced, LeftOut: p.LeftOut,
-	}}
+	end := Result{Inputs: inputs(p)}
 	s, err := c.Action.spec(work)
 	var res *sandbox.Result
 	if err == nil {
