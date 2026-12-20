@@ -249,13 +249,12 @@ func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntr
 	if err != nil {
 		return err
 	}
+	made := map[string]string{} // path → target
 	for again := true; again; {
 		again = false
 		var wait []link
 		for _, l := range left {
-			// "" and "." would lead to the copy's own root, which is there.
-			to := path.Join(path.Dir(l.path), l.target)
-			if path.IsAbs(l.target) || l.target == "" || !SupportedName(strings.TrimSuffix(to, "/")) || !there[to] {
+			if !leadsInside(l.path, l.target, there, made) {
 				wait = append(wait, l)
 				continue
 			}
@@ -267,6 +266,7 @@ func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntr
 				return err
 			}
 			p.add(l.treeEntry, []byte(l.target), 0)
+			made[l.path] = l.target
 			add(l.path)
 			again = true
 		}
@@ -276,6 +276,46 @@ func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntr
 		p.Omitted[OmitLink] += len(left)
 	}
 	return nil
+}
+
+// leadsInside follows the target of the link at rel as the kernel would: each
+// name in turn, through the links already made. Every step has to be in the
+// copy, so that no ".." after a link to a directory leads out of it. The copy's
+// own root does not count as a target.
+func leadsInside(rel, target string, there map[string]bool, made map[string]string) bool {
+	if target == "" || path.IsAbs(target) {
+		return false
+	}
+	at := path.Dir(rel)
+	left := strings.Split(target, "/")
+	for followed := 0; len(left) > 0; {
+		name := left[0]
+		left = left[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if at == "." {
+				return false
+			}
+			at = path.Dir(at)
+			continue
+		}
+		next := path.Join(at, name)
+		if !there[next] {
+			return false
+		}
+		to, isLink := made[next]
+		if !isLink {
+			at = next
+			continue
+		}
+		if followed++; followed > 40 { // the kernel's own limit
+			return false
+		}
+		left = append(strings.Split(to, "/"), left...)
+	}
+	return at != "."
 }
 
 // projectText returns content with the values masked that the reader masks,
