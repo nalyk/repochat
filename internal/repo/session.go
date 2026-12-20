@@ -585,6 +585,10 @@ func (s *Sessions) resume(ctx context.Context, rec *sessionRecord) error {
 	if code != 0 || ref != "refs/heads/"+rec.Branch {
 		return fmt.Errorf("the session workspace is no longer on its branch %s; start a new session with --new-session", rec.Branch)
 	}
+	// Both steps below need the index, also when nothing has to be restored.
+	if err := s.checkIndexLock(ws); err != nil {
+		return err
+	}
 	if err := s.restore(ctx); err != nil {
 		return err
 	}
