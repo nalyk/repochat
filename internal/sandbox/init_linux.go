@@ -284,7 +284,7 @@ func copyTree(from, to string) error {
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644|fi.Mode().Perm()&0o111)
+		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o444|fi.Mode().Perm()&0o311)
 		if err != nil {
 			return err
 		}

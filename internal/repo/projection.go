@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -52,6 +53,24 @@ type Projection struct {
 	Masked      int             // values masked
 	MaskedFiles int             // files they were in
 	Omitted     map[string]int  // reason → files left out
+
+	// With ProjectOptions.Pinned: what came from the base commit, and what
+	// the session has under those patterns and was left out for it.
+	Pinned       []string
+	PinnedDigest string
+	Replaced     []string // the session changed or removed these
+	LeftOut      []string // the session added these
+}
+
+// ProjectOptions say what to project.
+type ProjectOptions struct {
+	// Session is the full ID of the open session; "" does not check it.
+	Session string
+	// Checkpoint is the full ID of the commit the session is at.
+	Checkpoint string
+	// Pinned are patterns of files taken from the commit the session started
+	// at, whatever the session did to them.
+	Pinned []string
 }
 
 // ProjectedFile is one entry of a projection.
@@ -64,12 +83,17 @@ type ProjectedFile struct {
 }
 
 // Project writes the projection of the open session's checkpoint into dst, an
-// existing empty directory. checkpoint is the full ID of the commit the
-// session is at: the rules in force are those of that commit and of now, so
-// an earlier one cannot be projected. After an error dst is empty again.
-func (s *Sessions) Project(ctx context.Context, checkpoint, dst string) (_ *Projection, err error) {
+// existing empty directory. The checkpoint has to be the one the session is
+// at: the rules in force are those of that commit and of now, so an earlier
+// one cannot be projected. After an error dst is empty again.
+func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_ *Projection, err error) {
+	checkpoint := o.Checkpoint
 	if !objectIDRe.MatchString(checkpoint) {
 		return nil, errors.New("a projection needs the full commit ID of a checkpoint")
+	}
+	pinned, err := CompileGlobs(o.Pinned)
+	if err != nil {
+		return nil, err
 	}
 	if list, err := os.ReadDir(dst); err != nil || len(list) > 0 {
 		return nil, errors.Join(err, errors.New("a projection is written into an existing empty directory"))
@@ -85,6 +109,9 @@ func (s *Sessions) Project(ctx context.Context, checkpoint, dst string) (_ *Proj
 	}
 	if rec == nil {
 		return nil, ErrNoSession
+	}
+	if o.Session != "" && o.Session != rec.SessionID {
+		return nil, errOtherSession
 	}
 	s.freshPolicy()
 	head, _, err := s.chain(ctx, rec)
@@ -103,7 +130,86 @@ func (s *Sessions) Project(ctx context.Context, checkpoint, dst string) (_ *Proj
 			err = errors.Join(err, emptyDir(dst))
 		}
 	}()
-	return s.reader().project(ctx, pol, head, dst)
+	return s.reader().project(ctx, pol, head, rec.Base, pinned, dst)
+}
+
+var errOtherSession = errors.New("this is not the open session; look at session_status before going on")
+
+// Base returns a file as it was in the commit the open session started at,
+// with that commit's ID. A file that the policy withholds, or that is not a
+// regular file, is an error; one that is not there is fs.ErrNotExist.
+func (s *Sessions) Base(ctx context.Context, session, rel string) (data []byte, commit string, err error) {
+	release, err := s.acquire()
+	if err != nil {
+		return nil, "", err
+	}
+	defer release()
+	rec, err := s.ensure(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if rec == nil {
+		return nil, "", ErrNoSession
+	}
+	if session != "" && session != rec.SessionID {
+		return nil, "", errOtherSession
+	}
+	s.freshPolicy()
+	pol, err := s.policy(ctx, rec)
+	if err != nil {
+		return nil, "", err
+	}
+	r := s.reader()
+	entries, err := r.treeEntries(ctx, rec.Base, rel)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(entries) == 0 {
+		return nil, rec.Base, fmt.Errorf("%s: %w in the commit the session started at", rel, fs.ErrNotExist)
+	}
+	if err := pol.Prime(ctx, []string{rel}); err != nil {
+		return nil, "", err
+	}
+	if pol.Check(rel) != "" {
+		return nil, "", fmt.Errorf("%s is withheld by the exposure rules", rel)
+	}
+	if e := entries[0]; e.path != rel || e.mode != "100644" && e.mode != "100755" || e.size > maxRevBlobBytes {
+		return nil, "", fmt.Errorf("%s is not a regular file of a usable size", rel)
+	}
+	err = r.blobs(ctx, entries[:1], func(_ treeEntry, b []byte) error {
+		data = bytes.Clone(b)
+		return nil
+	})
+	return data, rec.Base, err
+}
+
+// Owner names the repository as its state on this machine does.
+func (s *Sessions) Owner() string { return s.owner.ID }
+
+// MaskOutput makes a program's output fit to be shown: it masks what the
+// readers mask. A line that is too long to check is replaced by a note.
+func (s *Sessions) MaskOutput(ctx context.Context, out []byte) (_ []byte, masked int, err error) {
+	st := s.owner.red.NewState()
+	br := bufio.NewReaderSize(bytes.NewReader(out), 64<<10)
+	var b bytes.Buffer
+	for {
+		line, n, cut, key, err := readLongLine(ctx, br)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, 0, err
+		}
+		if n > 0 {
+			ml := maskLine(st, line, cut, key)
+			if cut {
+				fmt.Fprintf(&b, "[a line of %s, too long to check for secrets]", humanSize(int64(n)))
+			} else {
+				b.WriteString(ml.text)
+			}
+			b.WriteByte('\n')
+		}
+		if err != nil {
+			return b.Bytes(), st.Count(), nil
+		}
+	}
 }
 
 func emptyDir(dir string) error {
@@ -120,10 +226,34 @@ type treeEntry struct {
 	size            int64
 }
 
-func (r *Repo) project(ctx context.Context, pol *Policy, commit, dst string) (*Projection, error) {
+// project copies commit's files into dst, except that those matching pinned
+// are base's.
+func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pinned []*Glob, dst string) (*Projection, error) {
 	entries, err := r.treeEntries(ctx, commit)
 	if err != nil {
 		return nil, err
+	}
+	fixed, own := map[string]bool{}, map[string]treeEntry{}
+	if len(pinned) > 0 {
+		kept := entries[:0]
+		for _, e := range entries {
+			if matchAny(pinned, e.path) {
+				own[e.path] = e
+			} else {
+				kept = append(kept, e)
+			}
+		}
+		was, err := r.treeEntries(ctx, base)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range was {
+			if matchAny(pinned, e.path) {
+				fixed[e.path] = true
+				kept = append(kept, e)
+			}
+		}
+		entries = kept
 	}
 	paths := make([]string, len(entries))
 	for i, e := range entries {
@@ -133,6 +263,11 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, dst string) (*P
 		return nil, fmt.Errorf(".repochatignore could not be evaluated (%w); refusing to copy files without the policy it defines", err)
 	}
 	p := &Projection{Checkpoint: commit, Omitted: map[string]int{}}
+	if len(pinned) > 0 {
+		if err := p.compare(ctx, pol, entries, fixed, own); err != nil {
+			return nil, err
+		}
+	}
 	var files, links []treeEntry
 	var total int64
 	for _, e := range entries {
@@ -173,6 +308,9 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, dst string) (*P
 		if e.mode == "100755" {
 			perm = 0o755
 		}
+		if fixed[e.path] {
+			perm &^= 0o222
+		}
 		to := filepath.Join(dst, filepath.FromSlash(e.path))
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
@@ -192,8 +330,47 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, dst string) (*P
 		return nil, err
 	}
 	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
-	p.Digest = p.digest(pol.hash, r.red.Enabled())
+	p.Digest = p.digest(p.Files, pol.hash, r.red.Enabled())
+	if len(pinned) > 0 {
+		var files []ProjectedFile
+		for _, f := range p.Files {
+			if fixed[f.Path] {
+				files = append(files, f)
+				p.Pinned = append(p.Pinned, f.Path)
+			}
+		}
+		if len(files) == 0 {
+			return nil, errors.New("no file of the commit the session started at matches the pinned patterns")
+		}
+		p.PinnedDigest = p.digest(files, pol.hash, r.red.Enabled())
+	}
 	return p, nil
+}
+
+// compare lists what the session did to the pinned files. Withheld ones are
+// never named.
+func (p *Projection) compare(ctx context.Context, pol *Policy, entries []treeEntry, fixed map[string]bool, own map[string]treeEntry) error {
+	added := make([]string, 0, len(own))
+	for rel := range own {
+		if !fixed[rel] {
+			added = append(added, rel)
+		}
+	}
+	sort.Strings(added)
+	if err := pol.Prime(ctx, added); err != nil {
+		return err
+	}
+	for _, rel := range added {
+		if pol.Check(rel) == "" {
+			p.LeftOut = append(p.LeftOut, rel)
+		}
+	}
+	for _, e := range entries {
+		if o := own[e.path]; fixed[e.path] && (o.oid != e.oid || o.mode != e.mode) && pol.Check(e.path) == "" {
+			p.Replaced = append(p.Replaced, e.path)
+		}
+	}
+	return nil
 }
 
 func (p *Projection) add(e treeEntry, content []byte, masked int) {
@@ -206,7 +383,7 @@ func (p *Projection) add(e treeEntry, content []byte, masked int) {
 
 // digest hashes every field with its length, so that no two different
 // manifests are the same bytes.
-func (p *Projection) digest(policy string, masking bool) string {
+func (p *Projection) digest(files []ProjectedFile, policy string, masking bool) string {
 	h := sha256.New()
 	field := func(s string) {
 		var n [8]byte
@@ -217,7 +394,7 @@ func (p *Projection) digest(policy string, masking bool) string {
 	field(projectionVersion)
 	field(policy)
 	field(strconv.FormatBool(masking))
-	for _, f := range p.Files {
+	for _, f := range files {
 		field(f.Path)
 		field(f.Mode)
 		field(f.SHA256)
@@ -349,9 +526,9 @@ func encodeUTF16(text []byte, little bool) []byte {
 	return out
 }
 
-// treeEntries lists the files of a commit.
-func (r *Repo) treeEntries(ctx context.Context, commit string) ([]treeEntry, error) {
-	tree, err := r.git(ctx, 256<<20, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
+// treeEntries lists the files of a commit, or of the given paths in it.
+func (r *Repo) treeEntries(ctx context.Context, commit string, paths ...string) ([]treeEntry, error) {
+	tree, err := r.git(ctx, 256<<20, append([]string{"ls-tree", "-r", "-l", "-z", "--full-tree", commit, "--"}, paths...)...)
 	if err != nil {
 		return nil, fmt.Errorf("cannot list the checkpoint's files: %w", err)
 	}
