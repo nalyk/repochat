@@ -39,6 +39,9 @@ type Spec struct {
 	// gives it any other network.
 	Loopback bool
 	Limits   Limits
+	// OnStart is called when the program is seen to run. Run ends the job if
+	// it returns an error, and reports the job as lost.
+	OnStart func() error `json:"-"`
 }
 
 // Bind shows the host directory Host at the absolute path Job, read-only.

@@ -710,3 +710,31 @@ func TestServer(t *testing.T) {
 		t.Errorf("a server listened without loopback:\n%s", r.Output)
 	}
 }
+
+// OnStart is called once the program runs, and not for one that cannot.
+func TestOnStart(t *testing.T) {
+	need(t)
+	calls := 0
+	s := spec(probe, t.TempDir(), "nothing")
+	s.OnStart = func() error { calls++; return nil }
+	if r := mustRun(t, s); !r.OK() || calls != 1 {
+		t.Errorf("%+v after %d calls", r, calls)
+	}
+	calls = 0
+	s.Argv = []string{"/nothing"}
+	if r, err := Run(t.Context(), s); err == nil || r != nil || calls != 0 {
+		t.Errorf("a missing program: %+v, %v, %d calls", r, err, calls)
+	}
+	s = spec(probe, t.TempDir(), "nothing")
+	full := errors.New("disk full")
+	s.OnStart = func() error { return full }
+	if r, err := Run(t.Context(), s); !errors.Is(err, full) || r == nil || r.OK() {
+		t.Errorf("a start that was not recorded: %+v, %v", r, err)
+	}
+}
+
+func TestPolicyTellsTheNetwork(t *testing.T) {
+	if a, b := Policy(Spec{}), Policy(Spec{Loopback: true}); a == b && a != "" {
+		t.Error("both network profiles have the same policy")
+	}
+}

@@ -37,6 +37,7 @@ type request struct {
 type report struct {
 	Layer, Error string // why nothing ran
 	Starting     bool   // the next step is exec
+	Running      bool   // exec succeeded; init says so
 	Ended        bool
 	Exit         int
 	Signal       string
@@ -146,7 +147,16 @@ func Run(ctx context.Context, s Spec) (*Result, error) {
 	kept := make(chan capture, 1)
 	go func() { kept <- readCapped(output, s.Limits.Output) }()
 	reports := make(chan report, 1)
-	go func() { reports <- readReports(status) }()
+	var notRecorded error // set before reports has anything
+	go func() {
+		reports <- readReports(status, func() {
+			if s.OnStart != nil {
+				if notRecorded = s.OnStart(); notRecorded != nil {
+					cg.kill()
+				}
+			}
+		})
+	}()
 	// The pipe stays open: init exits when it closes, with the whole job.
 	sendErr := json.NewEncoder(reqw).Encode(req)
 
@@ -175,6 +185,9 @@ func Run(ctx context.Context, s Spec) (*Result, error) {
 	res.OutOfMemory = cg.ranOutOfMemory()
 	res.Started, res.Ended, res.ExitCode, res.Signal = rep.Starting, rep.Ended, rep.Exit, rep.Signal
 	switch {
+	case notRecorded != nil:
+		res.Ended = false
+		return res, fmt.Errorf("the job was stopped, because its start could not be recorded: %w", notRecorded)
 	case rep.Error != "":
 		return nil, &LayerError{rep.Layer, errors.New(rep.Error)}
 	case !res.Started && res.OutOfMemory:
@@ -202,7 +215,7 @@ func readCapped(r io.Reader, limit int) (c capture) {
 	return c
 }
 
-func readReports(r io.Reader) (all report) {
+func readReports(r io.Reader, running func()) (all report) {
 	dec := json.NewDecoder(r)
 	for {
 		var m report
@@ -213,6 +226,9 @@ func readReports(r io.Reader) (all report) {
 			all.Layer, all.Error = m.Layer, m.Error
 		}
 		all.Starting = all.Starting || m.Starting
+		if m.Running {
+			running()
+		}
 		if m.Ended {
 			all.Ended, all.Exit, all.Signal = true, m.Exit, m.Signal
 		}

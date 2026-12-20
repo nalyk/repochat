@@ -454,6 +454,10 @@ func TestMaskOutput(t *testing.T) {
 	for _, want := range []string{"ok\n", "bad \ufffd byte\n", "too long to check", "last\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in %.2000q", want, s)
+		}
+	}
+}
+
 // A link is followed as the kernel follows it: ".." after a link to a
 // directory leaves that directory, not the link's own.
 func TestProjectionLinksStayInside(t *testing.T) {
