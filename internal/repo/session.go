@@ -498,6 +498,13 @@ func (s *Sessions) recordStart(call Call, info *SessionInfo) {
 // others (see optionsDigest). An observer only checks that
 // the workspace and the branch are there. The caller holds the locks.
 func (s *Sessions) ensure(ctx context.Context) (*sessionRecord, error) {
+	return s.ensureNamed(ctx, "")
+}
+
+// ensureNamed is ensure for a call that names its session. Another one than
+// the open session is refused before anything of the open one is touched:
+// opening a workspace restores its files.
+func (s *Sessions) ensureNamed(ctx context.Context, want string) (*sessionRecord, error) {
 	rec, err := s.readRecord()
 	if err != nil {
 		return nil, err
@@ -505,6 +512,9 @@ func (s *Sessions) ensure(ctx context.Context) (*sessionRecord, error) {
 	if rec == nil {
 		s.closeWorkspace()
 		return nil, nil
+	}
+	if err := checkSession(rec, want); err != nil {
+		return nil, err
 	}
 	if err := s.checkOwnerIgnore(); err != nil {
 		return nil, err

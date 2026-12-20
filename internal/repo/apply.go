@@ -199,15 +199,12 @@ func (s *Sessions) ApplyCall(ctx context.Context, call Call, planID string, chan
 	}
 	defer release()
 
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, call.Session)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil {
 		return nil, ErrNoSession
-	}
-	if err := checkSession(rec, call.Session); err != nil {
-		return nil, err
 	}
 	s.freshPolicy()
 	head, chain, err := s.chain(ctx, rec)

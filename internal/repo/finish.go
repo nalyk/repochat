@@ -199,15 +199,12 @@ func (s *Sessions) UpdateCall(ctx context.Context, call Call) (*Applied, error) 
 		return nil, err
 	}
 	defer release()
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, call.Session)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil {
 		return nil, ErrNoSession
-	}
-	if err := checkSession(rec, call.Session); err != nil {
-		return nil, err
 	}
 	s.freshPolicy()
 	ws := s.ws
@@ -676,15 +673,12 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 		fin.Replayed = true
 		return &fin, nil
 	}
-	rec, err := s.ensure(ctx)
+	rec, err := s.ensureNamed(ctx, call.Session)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil {
 		return nil, ErrNoSession
-	}
-	if err := checkSession(rec, call.Session); err != nil {
-		return nil, err
 	}
 	owner := s.owner
 	// A branch rewritten outside repochat is refused here as everywhere.
