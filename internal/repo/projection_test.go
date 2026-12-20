@@ -454,6 +454,51 @@ func TestMaskOutput(t *testing.T) {
 	for _, want := range []string{"ok\n", "bad \ufffd byte\n", "too long to check", "last\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in %.2000q", want, s)
+// A link is followed as the kernel follows it: ".." after a link to a
+// directory leaves that directory, not the link's own.
+func TestProjectionLinksStayInside(t *testing.T) {
+	f := newSessionFixture(t, map[string]string{
+		"top/anchor.txt": "a\n", "victim": "inside\n", "deep/er/x.txt": "x\n", "n/victim": "n\n",
+	})
+	links := map[string]struct {
+		to   string
+		kept bool
+	}{
+		"deep/a":   {"../top", true},
+		"leak":     {"deep/a/../../victim", false}, // the host's ../victim
+		"root-out": {"deep/a/../..", false},
+		"back-in":  {"deep/a/../victim", true},
+		"b":        {"deep/er", true},
+		"via-b":    {"b/../a/anchor.txt", true}, // deep/a/anchor.txt: lexically ./a, which is not there
+		"lexical":  {"b/../victim", false},      // lexically ./victim; really deep/victim, which is not there
+		"up":       {"n/../../x", false},
+		"chain":    {"leak", false},
+		"c1":       {"c2/x", false},
+		"c2":       {"c1/x", false},
+	}
+	for name, l := range links {
+		if err := os.Symlink(l.to, filepath.Join(f.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(t, f.dir, "links")
+	s, info := f.start(t, Options{})
+	outside := t.TempDir()
+	dst := filepath.Join(outside, "copy")
+	if err := errors.Join(os.Mkdir(dst, 0o755), os.WriteFile(filepath.Join(outside, "victim"), []byte("CANARY"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Project(bg, ProjectOptions{Checkpoint: info.Head}, dst); err != nil {
+		t.Fatal(err)
+	}
+	for name, l := range links {
+		at := filepath.Join(dst, name)
+		if _, err := os.Lstat(at); (err == nil) != l.kept {
+			t.Errorf("%s -> %s: kept is %v, want %v", name, l.to, err == nil, l.kept)
+		} else if l.kept {
+			if real, err := filepath.EvalSymlinks(at); err != nil || !strings.HasPrefix(real, dst+"/") {
+				t.Errorf("%s leads to %s, %v", name, real, err)
+			}
 		}
 	}
 }
