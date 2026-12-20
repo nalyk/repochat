@@ -1347,3 +1347,32 @@ func TestFreshStartRetryAfterACrashIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A call for another session does not even open this one's workspace, which
+// would restore its files and remove those that no checkpoint holds.
+func TestOtherSessionLeavesTheWorkspaceAlone(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n"}, nil)
+	info := c.info(t)
+	m := Change{Op: "create", Path: "b.txt", Text: "b\n"}
+	write(t, info.Workspace, "stray.txt", "not in a checkpoint\n")
+	write(t, info.Workspace, "a.txt", "changed behind repochat\n")
+	before := wsState(t, info.Workspace)
+	call := Call{Session: strings.Repeat("0", 32)}
+	for name, run := range map[string]func(s *Sessions) error{
+		"apply":   func(s *Sessions) error { _, err := s.ApplyCall(bg, call, "", []Change{m}, "m"); return err },
+		"undo":    func(s *Sessions) error { _, err := s.UndoToCall(bg, call, info.Head); return err },
+		"update":  func(s *Sessions) error { _, err := s.UpdateCall(bg, call); return err },
+		"finish":  func(s *Sessions) error { _, err := s.FinishCall(bg, call, false, ""); return err },
+		"abandon": func(s *Sessions) error { _, err := s.AbandonCall(bg, call, true); return err },
+		"start":   func(s *Sessions) error { _, err := s.StartCall(bg, call, true); return err },
+	} {
+		s := c.f.sessions(t, Options{}) // a process that has not opened it yet
+		if err := run(s); err == nil || !strings.Contains(err.Error(), "session") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got := wsState(t, info.Workspace); got != before {
+			t.Errorf("%s changed the workspace:\n%s\nwas\n%s", name, got, before)
+		}
+		s.Close()
+	}
+}
