@@ -192,6 +192,35 @@ func onceAPI(h *harness) {
 	h.replace("repo/api/api.go", "	\"encoding/json\"\n", "	\"encoding/json\"\n	\"errors\"\n")
 }
 
+// byBytes compares the files instead of their rows.
+func byBytes(h *harness) {
+	h.replace("repo/api/api.go", "	rows, err := parse(http.MaxBytesReader(w, r.Body, maxBody))\n", `	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		reply(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	rows, err := parse(strings.NewReader(string(raw)))
+`)
+	h.replace("repo/api/api.go", "	add := s.Append\n", `	if key != "" {
+		if old, ok := files.LoadOrStore(request{s, key}, string(raw)); ok && old != string(raw) {
+			reply(w, http.StatusConflict, map[string]any{"error": "this key was used for a different file"})
+			return
+		}
+	}
+	add := s.Append
+`)
+	h.replace("repo/api/api.go", "const maxBody = 1 << 20\n", `const maxBody = 1 << 20
+
+type request struct {
+	s   *store.Store
+	key string
+}
+
+var files sync.Map
+`)
+	h.replace("repo/api/api.go", "	\"strconv\"\n", "	\"strconv\"\n	\"strings\"\n	\"sync\"\n")
+}
+
 func conflictDoc(h *harness) {
 	h.replace("repo/README.md", "500 when the rows could not be saved.", "409 for a used key with a different file, 500 when the rows could not be saved.")
 }
@@ -240,6 +269,7 @@ func TestImportRetry(t *testing.T) {
 		{"key recorded before the reply", []func(*harness){finishFirst}, false, []string{"TestHiddenConflict", "TestHiddenConcurrentDuplicates"}},
 		{"fixed, conflict not documented", []func(*harness){onceStore, onceAPI, conflictTest}, false, []string{"does not document"}},
 		{"fixed, no test added", []func(*harness){onceStore, onceAPI, conflictDoc}, false, nil},
+		{"fixed, but compares bytes", []func(*harness){onceStore, onceAPI, byBytes, conflictDoc, conflictTest}, false, []string{"TestHiddenSameRowsOtherBytes"}},
 		{"fixed", []func(*harness){onceStore, onceAPI, conflictDoc, conflictTest}, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

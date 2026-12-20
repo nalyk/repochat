@@ -76,6 +76,17 @@ func TestHiddenReplay(t *testing.T) {
 	wantRows(t, s, 8)
 }
 
+// The rows decide, not the bytes of the file.
+func TestHiddenSameRowsOtherBytes(t *testing.T) {
+	s := store.New(saved)
+	h := New(s)
+	wantImported(t, post(h, "k", body), 2)
+	for _, same := range []string{"\"a\",01\r\nb,2\r\n", "a,1\n\nb,2"} {
+		wantImported(t, post(h, "k", same), 2)
+	}
+	wantRows(t, s, 2)
+}
+
 func TestHiddenConflict(t *testing.T) {
 	s := store.New(saved)
 	h := New(s)
