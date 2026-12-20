@@ -21,6 +21,7 @@
       "ledger/ledger_test.go"
     ],
     "hidden": "largest",
+    "tests": ["ledger/ledger_test.go"],
     "commands": [
       [
         "go",

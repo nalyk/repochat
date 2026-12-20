@@ -57,7 +57,13 @@ type Rules struct {
 	Changed  []string   `json:"changed,omitempty"`
 	Hidden   string     `json:"hidden,omitempty"` // directory under hidden/ laid over the result
 	Commands [][]string `json:"commands,omitempty"`
+	// Tests are the files the participant was asked to add tests to. Laid
+	// over the untouched fixture they must make the last command fail: a
+	// test that passes there would not have caught anything.
+	Tests []string `json:"tests,omitempty"`
 }
+
+const testsCheck = "the added tests fail on the original code"
 
 // Run is run.json.
 type Run struct {
@@ -162,6 +168,14 @@ func (t *Task) validate(root, id string) error {
 	for _, c := range t.Grade.Commands {
 		if len(c) == 0 {
 			return errors.New("empty command")
+		}
+	}
+	if len(t.Grade.Tests) > 0 && len(t.Grade.Commands) == 0 {
+		return errors.New("tests need a command that runs them")
+	}
+	for _, p := range t.Grade.Tests {
+		if !slices.Contains(t.Grade.Changed, p) {
+			return fmt.Errorf("tests are asked for in %s, which may not change", p)
 		}
 	}
 	h := sha256.New()
@@ -358,6 +372,10 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 		return errors.New("the task changed after this run was prepared; its result cannot be compared")
 	}
 	g := &Grade{}
+	var err error
+	if g.Tokens, err = readTokens(filepath.Join(r.dir, "events.jsonl")); err != nil {
+		return err
+	}
 	add := func(name string, ok bool, detail string) { g.Checks = append(g.Checks, Check{name, ok, detail}) }
 	if r.failedEarly() {
 		add("the run reached a result", false, "onboarding failed or the run was abandoned")
@@ -418,13 +436,27 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 			add(strings.Join(c, " "), ok, detail)
 		}
 	}
+	if len(t.Grade.Tests) > 0 {
+		work, err := os.MkdirTemp("", "bench-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(work)
+		if err := walkFiles(filepath.Join(root, "fixtures", t.Fixture), func(rel string, b []byte) error {
+			return put(work, rel, b)
+		}); err != nil {
+			return err
+		}
+		if err := copyResult(repo, work, t.Grade.Tests...); err != nil {
+			return err
+		}
+		passed, _ := runCheck(work, t.Grade.Commands[len(t.Grade.Commands)-1])
+		add(testsCheck, !passed, "")
+	}
 	if reject != "" {
 		add("a reader accepts the result", false, reject)
 	}
 	g.Correct = !slices.ContainsFunc(g.Checks, func(c Check) bool { return !c.OK })
-	if g.Tokens, err = readTokens(filepath.Join(r.dir, "events.jsonl")); err != nil {
-		return err
-	}
 	r.Grade = g
 	return nil
 }
@@ -446,14 +478,14 @@ func changedPaths(repo, start string) ([]string, error) {
 }
 
 // copyResult copies the files git sees, regular ones only, so that the checks
-// leave the run as it was.
-func copyResult(repo, to string) error {
+// leave the run as it was. With only, it copies just those paths.
+func copyResult(repo, to string, only ...string) error {
 	list, err := git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return err
 	}
 	for rel := range strings.SplitSeq(list, "\x00") {
-		if rel == "" {
+		if rel == "" || len(only) > 0 && !slices.Contains(only, rel) {
 			continue
 		}
 		p := filepath.Join(repo, rel)
