@@ -20,7 +20,7 @@ jobs:
       - name: Vet and format
         run: make vet
       - name: Tests (race detector)
-        run: make test-race
+        run: scripts/with-delegated-cgroup.sh make test-race
       - name: First-run onboarding through a pseudo-terminal
         run: make test-onboarding
       - name: Fuzz the input validators (short)

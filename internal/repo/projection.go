@@ -1,0 +1,414 @@
+package repo
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+// A projection is the copy of one checkpoint that a job gets to work on: the
+// files the model may read, with the same values masked, and nothing else.
+// The exposure policy decides which files, and maskLine, which every reader
+// shares, decides what is masked. It is the input of isolated execution; see
+// docs/superpowers/specs/2026-12-20-isolated-execution-design.md.
+
+const (
+	projectionVersion    = "repochat-projection-v1"
+	maxProjectionBytes   = 1 << 30
+	projectionBatchBytes = 64 << 20
+)
+
+// Why a file is not in a projection. Callers are given counts, never names.
+const (
+	OmitWithheld = "withheld"
+	OmitBinary   = "binary, or not valid UTF-8"
+	OmitUTF16    = "UTF-16 that does not survive re-encoding"
+	OmitLongLine = "a line too long to check for secrets"
+	OmitTooLarge = "too large"
+	OmitLink     = "a symbolic link to something not in the copy"
+)
+
+// Projection describes a projection that was written.
+type Projection struct {
+	Checkpoint string // full commit ID
+	// Digest identifies what was written, the policy and the rules of this
+	// version: equal digests mean equal copies.
+	Digest      string
+	Files       []ProjectedFile // sorted by path
+	Masked      int             // values masked
+	MaskedFiles int             // files they were in
+	Omitted     map[string]int  // reason → files left out
+}
+
+// ProjectedFile is one entry of a projection.
+type ProjectedFile struct {
+	Path   string
+	Mode   string // git's: 100644, 100755, 120000 or 160000 (an empty directory)
+	SHA256 string // of the content as written, or of a link's target
+	Size   int64
+	Masked int
+}
+
+// Project writes the projection of the open session's checkpoint into dst, an
+// existing empty directory. checkpoint is the full ID of the commit the
+// session is at: the rules in force are those of that commit and of now, so
+// an earlier one cannot be projected. After an error dst is empty again.
+func (s *Sessions) Project(ctx context.Context, checkpoint, dst string) (_ *Projection, err error) {
+	if !objectIDRe.MatchString(checkpoint) {
+		return nil, errors.New("a projection needs the full commit ID of a checkpoint")
+	}
+	if list, err := os.ReadDir(dst); err != nil || len(list) > 0 {
+		return nil, errors.Join(err, errors.New("a projection is written into an existing empty directory"))
+	}
+	release, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	rec, err := s.ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return nil, ErrNoSession
+	}
+	s.freshPolicy()
+	head, _, err := s.chain(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	if head != checkpoint {
+		return nil, errors.New("the session moved: " + checkpoint[:12] + " is not the checkpoint it is at")
+	}
+	pol, err := s.policy(ctx, rec)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, emptyDir(dst))
+		}
+	}()
+	return s.reader().project(ctx, pol, head, dst)
+}
+
+func emptyDir(dir string) error {
+	list, err := os.ReadDir(dir)
+	for _, e := range list {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
+	}
+	return err
+}
+
+// treeEntry is one line of git ls-tree -r -l.
+type treeEntry struct {
+	mode, oid, path string
+	size            int64
+}
+
+func (r *Repo) project(ctx context.Context, pol *Policy, commit, dst string) (*Projection, error) {
+	entries, err := r.treeEntries(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(entries))
+	for i, e := range entries {
+		paths[i] = e.path
+	}
+	if err := pol.Prime(ctx, paths); err != nil {
+		return nil, fmt.Errorf(".repochatignore could not be evaluated (%w); refusing to copy files without the policy it defines", err)
+	}
+	p := &Projection{Checkpoint: commit, Omitted: map[string]int{}}
+	var files, links []treeEntry
+	var total int64
+	for _, e := range entries {
+		switch {
+		case pol.Check(e.path) != "":
+			p.Omitted[OmitWithheld]++
+		case e.mode == "160000":
+			if err := os.MkdirAll(filepath.Join(dst, filepath.FromSlash(e.path)), 0o755); err != nil {
+				return nil, err
+			}
+			p.add(e, nil, 0)
+		case e.size > maxRevBlobBytes:
+			p.Omitted[OmitTooLarge]++
+		case e.mode == "120000":
+			links = append(links, e)
+		case e.mode == "100644" || e.mode == "100755":
+			files = append(files, e)
+			total += e.size
+		default:
+			return nil, fmt.Errorf("a file has the mode %s, which repochat does not know", SanitizeLine(e.mode))
+		}
+	}
+	if total > maxProjectionBytes {
+		return nil, fmt.Errorf("the files come to %s; at most %s can be copied for a job", humanSize(total), humanSize(maxProjectionBytes))
+	}
+
+	// A link is created after all files, so that none is written through one.
+	err = r.blobs(ctx, files, func(e treeEntry, data []byte) error {
+		out, masked, omit, err := r.projectText(ctx, data)
+		if err != nil {
+			return err
+		}
+		if omit != "" {
+			p.Omitted[omit]++
+			return nil
+		}
+		perm := os.FileMode(0o644)
+		if e.mode == "100755" {
+			perm = 0o755
+		}
+		to := filepath.Join(dst, filepath.FromSlash(e.path))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(out)
+		p.add(e, out, masked)
+		return errors.Join(err, f.Chmod(perm), f.Close())
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := r.projectLinks(ctx, p, links, dst); err != nil {
+		return nil, err
+	}
+	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
+	p.Digest = p.digest(pol.hash, r.red.Enabled())
+	return p, nil
+}
+
+func (p *Projection) add(e treeEntry, content []byte, masked int) {
+	sum := sha256.Sum256(content)
+	p.Files = append(p.Files, ProjectedFile{Path: e.path, Mode: e.mode, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(content)), Masked: masked})
+	if p.Masked += masked; masked > 0 {
+		p.MaskedFiles++
+	}
+}
+
+// digest hashes every field with its length, so that no two different
+// manifests are the same bytes.
+func (p *Projection) digest(policy string, masking bool) string {
+	h := sha256.New()
+	field := func(s string) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
+		h.Write(n[:])
+		io.WriteString(h, s)
+	}
+	field(projectionVersion)
+	field(policy)
+	field(strconv.FormatBool(masking))
+	for _, f := range p.Files {
+		field(f.Path)
+		field(f.Mode)
+		field(f.SHA256)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// projectLinks creates the links that lead to something in the copy. One that
+// leads to another link waits for that one; a circle leads nowhere.
+func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntry, dst string) error {
+	there := map[string]bool{}
+	add := func(rel string) {
+		for ; rel != "." && !there[rel]; rel = path.Dir(rel) {
+			there[rel] = true
+		}
+	}
+	for _, f := range p.Files {
+		add(f.Path)
+	}
+	type link struct {
+		treeEntry
+		target string
+	}
+	var left []link
+	err := r.blobs(ctx, links, func(e treeEntry, data []byte) error {
+		left = append(left, link{e, string(data)})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for again := true; again; {
+		again = false
+		var wait []link
+		for _, l := range left {
+			// "" and "." would lead to the copy's own root, which is there.
+			to := path.Join(path.Dir(l.path), l.target)
+			if path.IsAbs(l.target) || l.target == "" || !SupportedName(strings.TrimSuffix(to, "/")) || !there[to] {
+				wait = append(wait, l)
+				continue
+			}
+			at := filepath.Join(dst, filepath.FromSlash(l.path))
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(l.target, at); err != nil {
+				return err
+			}
+			p.add(l.treeEntry, []byte(l.target), 0)
+			add(l.path)
+			again = true
+		}
+		left = wait
+	}
+	if len(left) > 0 {
+		p.Omitted[OmitLink] += len(left)
+	}
+	return nil
+}
+
+// projectText returns content with the values masked that the reader masks,
+// and every other byte as it was. omit is the reason why it cannot be in a
+// projection, or "".
+func (r *Repo) projectText(ctx context.Context, content []byte) (out []byte, masked int, omit string, err error) {
+	text := content
+	utf16le := false
+	isUTF16 := hasUTF16BOM(content)
+	if isUTF16 {
+		utf16le = content[0] == 0xFF
+		if len(content) > maxUTF16Bytes {
+			return nil, 0, OmitTooLarge, nil
+		}
+		text = []byte(decodeUTF16(content))
+		if !bytes.Equal(encodeUTF16(text, utf16le), content) {
+			return nil, 0, OmitUTF16, nil
+		}
+	}
+	if !utf8.Valid(text) || bytes.IndexByte(text, 0) >= 0 {
+		return nil, 0, OmitBinary, nil
+	}
+	br := bufio.NewReaderSize(bytes.NewReader(text), 64<<10)
+	st := r.red.NewState()
+	buf := make([]byte, 0, len(text))
+	for pos := 0; ; {
+		if ctx.Err() != nil {
+			return nil, 0, "", ctx.Err()
+		}
+		line, n, cut, key, rerr := readLongLine(ctx, br)
+		if n > 0 {
+			if cut {
+				return nil, 0, OmitLongLine, nil
+			}
+			raw := text[pos : pos+n]
+			pos += n
+			body := strings.TrimSuffix(string(line), "\r")
+			if ml := maskLine(st, line, false, key); ml.text != body {
+				buf = append(buf, ml.text...)
+				raw = raw[len(body):] // the line's ending
+			}
+			buf = append(buf, raw...)
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return nil, 0, "", rerr
+		}
+	}
+	masked = st.Count()
+	if masked == 0 && bytes.Equal(buf, text) {
+		return content, 0, "", nil
+	}
+	if isUTF16 {
+		buf = encodeUTF16(buf, utf16le)
+	}
+	return buf, masked, "", nil
+}
+
+// encodeUTF16 is the reverse of decodeUTF16, byte order mark included.
+func encodeUTF16(text []byte, little bool) []byte {
+	var order binary.AppendByteOrder = binary.BigEndian
+	if little {
+		order = binary.LittleEndian
+	}
+	out := order.AppendUint16(make([]byte, 0, 2+2*len(text)), 0xFEFF)
+	for _, u := range utf16.Encode([]rune(string(text))) {
+		out = order.AppendUint16(out, u)
+	}
+	return out
+}
+
+// treeEntries lists the files of a commit.
+func (r *Repo) treeEntries(ctx context.Context, commit string) ([]treeEntry, error) {
+	tree, err := r.git(ctx, 256<<20, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list the checkpoint's files: %w", err)
+	}
+	var out []treeEntry
+	for _, rec := range strings.Split(strings.TrimSuffix(string(tree), "\x00"), "\x00") {
+		if rec == "" {
+			continue
+		}
+		meta, name, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		bad := errors.New("unexpected output from git ls-tree; refusing to continue")
+		if !ok || len(f) != 4 || name == "" || !objectIDRe.MatchString(f[2]) {
+			return nil, bad
+		}
+		e := treeEntry{mode: f[0], oid: f[2], path: name}
+		if f[1] == "blob" {
+			if e.size, err = strconv.ParseInt(f[3], 10, 64); err != nil {
+				return nil, bad
+			}
+		} else if f[1] != "commit" || f[0] != "160000" {
+			return nil, bad
+		}
+		if out = append(out, e); len(out) > maxFilesetEntries {
+			return nil, fmt.Errorf("the repository has more than %d files; repochat refuses to copy part of it", maxFilesetEntries)
+		}
+	}
+	return out, nil
+}
+
+// blobs calls f with the content of each entry, in order, reading a limited
+// amount at a time.
+func (r *Repo) blobs(ctx context.Context, entries []treeEntry, f func(treeEntry, []byte) error) error {
+	for len(entries) > 0 {
+		var ask bytes.Buffer
+		n, size := 0, int64(0)
+		for n < len(entries) && (n == 0 || size+entries[n].size <= projectionBatchBytes) {
+			size += entries[n].size
+			ask.WriteString(entries[n].oid + "\n")
+			n++
+		}
+		const header = 128 // an object ID, a type, a size and two newlines
+		out, err := r.gitInput(ctx, ask.Bytes(), int(size)+n*header, "cat-file", "--batch")
+		if err != nil {
+			return err
+		}
+		for _, e := range entries[:n] {
+			want := fmt.Sprintf("%s blob %d\n", e.oid, e.size)
+			end := len(want) + int(e.size)
+			if !bytes.HasPrefix(out, []byte(want)) || len(out) <= end || out[end] != '\n' {
+				return errors.New("a file of the checkpoint cannot be read (the object may be missing from a shallow or partial clone)")
+			}
+			if err := f(e, out[len(want):end]); err != nil {
+				return err
+			}
+			out = out[end+1:]
+		}
+		entries = entries[n:]
+	}
+	return nil
+}
