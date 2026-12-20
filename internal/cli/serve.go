@@ -143,7 +143,7 @@ func cmdMCP(c *console, args []string) int {
 		if *blob == "" {
 			// Started by a client directly: like the launcher, start or
 			// resume the session before serving, and say which it is.
-			info, note, err := startSession(ctx, ss, s.NewSession)
+			info, note, err := startSession(ctx, ss, s.NewSession, func(msg string) { fmt.Fprintln(c.errw, "repochat:", msg) })
 			if err != nil {
 				fmt.Fprintln(c.errw, "repochat:", repo.Sanitize(err.Error()))
 				return 1

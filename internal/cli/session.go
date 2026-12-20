@@ -195,11 +195,29 @@ func startNote(info *repo.SessionInfo, resumed bool) sessionNote {
 	return sessionNote{Tool: "start", Note: fmt.Sprintf("session %s: %s, from %s @ %s", verb, info.Branch, info.StartBranch, shortID(info.Base))}
 }
 
+// indexLockPatience is how long a start waits for the workspace's git index:
+// a little longer than it takes for a lock to count as left behind.
+var indexLockPatience = 65 * time.Second
+
 // startSession starts or resumes the session as the command line asks, and
-// says which it did.
-func startSession(ctx context.Context, ss *repo.Sessions, fresh bool) (*repo.SessionInfo, sessionNote, error) {
+// says which it did. A repochat that was killed leaves the git index locked;
+// rather than sending the owner away, the start waits until that lock is old
+// enough to be removed, and says so through say.
+func startSession(ctx context.Context, ss *repo.Sessions, fresh bool, say func(string)) (*repo.SessionInfo, sessionNote, error) {
 	prev, perr := ss.Current(ctx)
 	info, err := ss.Start(ctx, fresh)
+	for began := time.Now(); errors.Is(err, repo.ErrIndexBusy) && time.Since(began) < indexLockPatience; {
+		if say != nil {
+			say("The session workspace's git index is locked, by a running git command or by one that was killed. repochat is waiting, for up to a minute, and then starts by itself.")
+			say = nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, sessionNote{}, errInterrupted
+		case <-time.After(250 * time.Millisecond):
+		}
+		info, err = ss.Start(ctx, fresh)
+	}
 	if err != nil {
 		return nil, sessionNote{}, err
 	}

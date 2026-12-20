@@ -821,7 +821,7 @@ func (l *launcher) openSession(ctx context.Context, sess *session) error {
 		return err
 	}
 	defer ss.Close()
-	info, note, err := startSession(ctx, ss, l.o.NewSession)
+	info, note, err := startSession(ctx, ss, l.o.NewSession, func(msg string) { l.c.say("%s", msg) })
 	if err != nil {
 		return err
 	}

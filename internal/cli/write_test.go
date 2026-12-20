@@ -935,3 +935,85 @@ func TestSessionUndoNeedsACheckpoint(t *testing.T) {
 		}
 	}
 }
+
+// A process killed in the middle of an apply leaves git's index.lock and a
+// half-written workspace. The next start waits until the lock counts as left
+// behind, says so, and needs nobody to try again.
+func TestStartWaitsForALeftoverIndexLock(t *testing.T) {
+	e := setup(t, "")
+	serve := func() (string, int) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		code := Main([]string{"mcp", "--root", e.repo, "--write"}, devNull(t), &out, &errb)
+		return errb.String(), code
+	}
+	if errText, code := serve(); code != 0 {
+		t.Fatalf("first start: %d %s", code, errText)
+	}
+	ws := sessionWorkspaces(t)
+	if len(ws) != 1 {
+		t.Fatalf("workspaces: %v", ws)
+	}
+	lock := filepath.Join(gitOut(t, ws[0], "rev-parse", "--absolute-git-dir"), "index.lock")
+	for name, half := range map[string]bool{"half-written": true, "clean": false} {
+		t.Run(name, func(t *testing.T) {
+			if half {
+				if err := os.WriteFile(filepath.Join(ws[0], "half.txt"), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(lock, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(-57 * time.Second)
+			if err := os.Chtimes(lock, at, at); err != nil {
+				t.Fatal(err)
+			}
+			errText, code := serve()
+			if code != 0 {
+				t.Fatalf("start with a leftover lock: %d %s", code, errText)
+			}
+			wantIn(t, errText, "git index is locked", "waiting", "WRITE MODE: session repochat/")
+			if _, err := os.Stat(lock); err == nil {
+				t.Error("the lock is still there")
+			}
+			if _, err := os.Stat(filepath.Join(ws[0], "half.txt")); err == nil {
+				t.Error("the half-written file is still there")
+			}
+		})
+	}
+}
+
+// A lock that keeps being renewed belongs to a live git command.
+func TestStartRespectsALiveIndexLock(t *testing.T) {
+	old := indexLockPatience
+	indexLockPatience = 2 * time.Second
+	defer func() { indexLockPatience = old }()
+	e := setup(t, "")
+	var out, errb bytes.Buffer
+	if code := Main([]string{"mcp", "--root", e.repo, "--write"}, devNull(t), &out, &errb); code != 0 {
+		t.Fatalf("first start: %d %s", code, errb.String())
+	}
+	lock := filepath.Join(gitOut(t, sessionWorkspaces(t)[0], "rev-parse", "--absolute-git-dir"), "index.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	errb.Reset()
+	if code := Main([]string{"mcp", "--root", e.repo, "--write"}, devNull(t), &out, &errb); code == 0 {
+		t.Error("started although another git command holds the index")
+	}
+	wantIn(t, errb.String(), "another git command is running")
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("the live lock was removed: %v", err)
+	}
+}
+
+func devNull(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
