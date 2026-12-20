@@ -17,23 +17,30 @@ It is one Go binary with no third-party dependencies. It speaks MCP and reaches 
 
 ## Why this exists
 
-I wrote it because of how OpenAI meters things.
+ChatGPT on the web cannot see the code on my computer, unless I paste it in or push it somewhere it can reach.
 
-Codex in the terminal, in the desktop app and in the IDE all draw on one allowance. OpenAI's [pricing page](https://learn.chatgpt.com/docs/pricing) puts it plainly: "ChatGPT Work and Codex share pricing, credits, and usage limits." On Plus that allowance is a five-hour window with a weekly limit on top, and the estimate for the default model is somewhere between 15 and 160 local messages per window, depending on how heavy each one is. Pro plans have no five-hour window, but the weekly limit stays.
+That matters because a good half of the work is talking: "why is this module shaped like this", "what would break if I changed that", "read these four files and tell me what you would do". Chat is where I do my reading anyway: web search, long back-and-forth, half-formed ideas. With repochat the repository stays where it is, ChatGPT asks for the files it needs, and the conversation happens with the real code in front of the model.
 
-That is fine when the agent is editing code. It is a poor deal for the other half of the job, which is talking: "why is this module shaped like this", "what would break if I changed that", "read these four files and tell me what you would do". An agent answers those by pulling half the repository into its context, and every such question comes out of the same budget I need later for the actual work. More than once I ran out mid-week having mostly asked questions.
+### Does it save your Codex allowance?
 
-Ordinary ChatGPT, the chat on the web, is a separate surface. The same pricing page lists the agentic models as available "in Work and Codex, not Chat", and Chat is not part of the shared allowance it describes. Chat is also where I do my reading: web search, long back-and-forth, half-formed ideas. What Chat cannot do is see my code, unless I paste it in or push it somewhere it can reach.
+Do not count on it. I first wrote repochat for that reason: my questions to Codex used up the budget I needed for changing code, and Chat was metered separately. OpenAI's [pricing page](https://learn.chatgpt.com/docs/pricing) no longer says so. On 20 December 2026 it said:
 
-repochat closes that gap. The repository stays where it is, ChatGPT asks for the files it needs, and the conversation happens in Chat instead of in an agent session. I plan and research in the browser, with the real code in front of the model, and keep the Codex allowance for the sessions that change things.
+> If your Plus, Pro, or Business plan shares an allowance between ChatGPT and Codex, text replies on Instant don't count toward it. If ChatGPT switches to higher reasoning or generates an image, that step counts even if you started on Instant.
 
-Three caveats, because I would rather be straight about this:
+So, on a plan with a shared allowance:
 
-- I have not measured how tool calls from a plugin count against Chat's own limits, and OpenAI does not spell it out. Third-party guides say the accounting between ChatGPT and Codex is changing again soon. Check your [usage dashboard](https://chatgpt.com/codex/settings/usage) rather than trusting this paragraph.
+- A conversation with a reasoning model draws on the same budget as Codex.
+- Text replies on Instant do not. After the allowance runs out you can, in the page's words, "still start a text chat on Instant in ChatGPT".
+- Every tool adds something. The same page says that each MCP server "adds more context to your messages and uses more of your limit".
+
+The page does not say which accounts share an allowance, or how tool calls made on Instant are counted. I have not measured either. Check **Settings > Usage** in ChatGPT before and after a session.
+
+### Two more caveats
+
 - OpenAI documents custom MCP plugins for ChatGPT on the web. I have not tried the mobile or desktop ChatGPT apps and make no claim about them.
-- Secure MCP Tunnel was announced for enterprise customers. If your plan does not offer it for personal plugins, repochat cannot change that.
+- OpenAI's [help page](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta) names Business and Enterprise/Edu for custom MCP servers and does not mention Plus or Pro. It has worked on my own Plus account. Whether it works on a new one is what the [entitlement test](docs/design/entitlement-test.md) is for, and it has not been run yet.
 
-If you already live in Codex or Claude Code and never hit a limit, you probably do not need this.
+If you already work in Codex or Claude Code and are happy there, you probably do not need this.
 
 ## Quick start
 
