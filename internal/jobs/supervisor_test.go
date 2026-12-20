@@ -242,6 +242,14 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// What an unreadable tasks file requires is not known, so nothing is merged.
+func TestGateUnreadable(t *testing.T) {
+	p := newProject(t, map[string]string{TasksFile: "[task.test\n"})
+	if g, err := p.Gate(t.Context(), p.info.SessionID); err == nil || g != nil {
+		t.Errorf("%+v, %v", g, err)
+	}
+}
+
 // A damaged job is an error, and no reason to forget the others or to panic.
 func TestResumeDamaged(t *testing.T) {
 	need(t)

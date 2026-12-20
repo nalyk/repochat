@@ -395,7 +395,7 @@ func runAndStop(t *testing.T, p *project, stop func(*Job) error) {
 	if err := stop(j); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-ended; got == nil || got.State != Cancelled || got.Result.Elapsed > 50*time.Second {
+	if got := <-ended; got == nil || got.State != Cancelled || !got.Result.Started || got.Result.Exited || got.Result.Elapsed > 50*time.Second {
 		t.Errorf("%+v", got)
 	}
 }

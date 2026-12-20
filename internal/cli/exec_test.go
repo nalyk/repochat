@@ -74,16 +74,63 @@ func TestExecNeedsWrite(t *testing.T) {
 	}
 }
 
-// The whole way, through the launcher and its server: ChatGPT asks, the owner
-// decides in another terminal, the server runs it, and the end of the session
-// voids what is left.
-func TestApproveAndRun(t *testing.T) {
+func needExecution(t *testing.T) {
+	t.Helper()
 	if err := checkExecution(t.Context()); err != nil {
 		if runtime.GOOS != "linux" || os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
 			t.Skipf("NOT TESTED, isolated execution does not work here: %v", err)
 		}
 		t.Fatal(err)
 	}
+}
+
+// A job that was asked for and approved while no server ran is started by the
+// next one, without any call.
+func TestServerTakesOverJobs(t *testing.T) {
+	needExecution(t)
+	e := setup(t, "drive")
+	withTasks(t, e, versionTask)
+	saveProfile(t, testKey)
+	if _, errs, code := runCLI("call", "--write", "--root", e.repo, "start_session", "{}"); code != 0 {
+		t.Fatal(errs)
+	}
+	c, out := ttyConsole("y\n")
+	if code := cmdTasks(c, []string{"accept", "--root", e.repo}); code != 0 {
+		t.Fatal(out)
+	}
+	c, _ = ttyConsole("")
+	p, err := openPlace(t.Context(), c, &session{Root: e.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	info, err := p.ss.Current(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := (&jobs.Runner{Store: p.store, Sessions: p.ss}).Request(t.Context(), jobs.Ask{Session: info.SessionID, Checkpoint: info.Head, Task: "version", Operation: "op-00001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.store.Answer(j.Session, j.ID, j.Digest, true); err != nil {
+		t.Fatal(err)
+	}
+	_, _, done := start("--root", e.repo, "--write", "--exec")
+	t.Cleanup(func() { runCLI("stop"); <-done })
+	waitFor(t, "the approved job to end", func() bool {
+		now, err := p.store.Find(j.Session, j.ID)
+		if err == nil && !now.State.Active() && now.State != jobs.Completed {
+			t.Fatalf("%s: %s", now.State, now.Receipt())
+		}
+		return err == nil && now.State == jobs.Completed
+	})
+}
+
+// The whole way, through the launcher and its server: ChatGPT asks, the owner
+// decides in another terminal, the server runs it, and the end of the session
+// voids what is left.
+func TestApproveAndRun(t *testing.T) {
+	needExecution(t)
 	e := setup(t, "drive")
 	withTasks(t, e, versionTask)
 	saveProfile(t, testKey)
