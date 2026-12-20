@@ -17,23 +17,30 @@ Este un singur binar Go, fără dependențe externe. Vorbește MCP și ajunge la
 
 ## De ce există
 
-L-am scris din cauza felului în care contorizează OpenAI.
+ChatGPT din browser nu vede codul de pe calculatorul meu, dacă nu i-l lipesc eu sau nu-l urc undeva unde ajunge.
 
-Codex din terminal, din aplicația desktop și din IDE consumă toate din aceeași alocare. [Pagina de prețuri](https://learn.chatgpt.com/docs/pricing) a OpenAI o spune direct: „ChatGPT Work and Codex share pricing, credits, and usage limits.” Pe Plus alocarea este o fereastră de cinci ore, cu o limită săptămânală peste ea, iar estimarea pentru modelul implicit e undeva între 15 și 160 de mesaje locale pe fereastră, după cât de greu e fiecare. Planurile Pro nu au fereastra de cinci ore, dar limita săptămânală rămâne.
+Contează, pentru că o bună jumătate din muncă e discuție: „de ce arată modulul ăsta așa”, „ce s-ar strica dacă schimb asta”, „citește fișierele astea patru și spune-mi ce ai face”. Oricum în Chat mă documentez: căutare pe web, discuții lungi, idei pe jumătate formate. Cu repochat, repository-ul rămâne unde este, ChatGPT cere fișierele de care are nevoie, iar discuția se poartă cu codul real în fața modelului.
 
-E în regulă cât timp agentul modifică cod. E o afacere proastă pentru cealaltă jumătate a muncii, adică discuția: „de ce arată modulul ăsta așa”, „ce s-ar strica dacă schimb asta”, „citește fișierele astea patru și spune-mi ce ai face”. Un agent răspunde la asemenea întrebări trăgând jumătate de repository în context, iar fiecare întrebare se scade din același buget de care am nevoie mai târziu pentru lucrul propriu-zis. Mi s-a întâmplat de mai multe ori să rămân fără el la mijlocul săptămânii, după ce în mare parte doar pusesem întrebări.
+### Economisește alocarea Codex?
 
-ChatGPT obișnuit, chatul din browser, este altă suprafață. Aceeași pagină de prețuri spune despre modelele agentice că sunt disponibile „in Work and Codex, not Chat”, iar Chat nu apare în alocarea comună pe care o descrie. Tot în Chat îmi fac și documentarea: căutare pe web, discuții lungi, idei pe jumătate formate. Ce nu poate Chat este să-mi vadă codul, dacă nu i-l lipesc eu sau nu-l urc undeva unde ajunge.
+Nu te baza pe asta. La început chiar de aceea am scris repochat: întrebările puse lui Codex îmi consumau bugetul de care aveam nevoie ca să modific cod, iar Chat se contoriza separat. [Pagina de prețuri](https://learn.chatgpt.com/docs/pricing) a OpenAI nu mai spune asta. Pe 20 decembrie 2026 scria:
 
-repochat acoperă golul ăsta. Repository-ul rămâne unde este, ChatGPT cere fișierele de care are nevoie, iar conversația are loc în Chat, nu într-o sesiune de agent. Planific și mă documentez în browser, cu modelul uitându-se la codul real, și păstrez alocarea Codex pentru sesiunile care chiar schimbă ceva.
+> If your Plus, Pro, or Business plan shares an allowance between ChatGPT and Codex, text replies on Instant don't count toward it. If ChatGPT switches to higher reasoning or generates an image, that step counts even if you started on Instant.
 
-Trei rezerve, ca să fie limpede ce știu și ce nu:
+Deci, pe un plan cu alocare comună:
 
-- Nu am măsurat cum se contorizează apelurile făcute de un plugin față de limitele proprii ale Chat, iar OpenAI nu o spune explicit. Ghiduri neoficiale susțin că socoteala dintre ChatGPT și Codex se schimbă din nou curând. Uită-te în [panoul tău de utilizare](https://chatgpt.com/codex/settings/usage), nu te baza pe paragraful ăsta.
+- O conversație cu un model care raționează consumă din același buget ca Codex.
+- Răspunsurile text pe Instant nu consumă din el. După ce se termină alocarea, poți totuși, cum spune pagina, „still start a text chat on Instant in ChatGPT”.
+- Orice instrument adaugă ceva. Aceeași pagină spune că fiecare server MCP „adds more context to your messages and uses more of your limit”.
+
+Pagina nu spune ce conturi au alocarea comună și nici cum se contorizează apelurile de instrumente făcute pe Instant. Nu am măsurat niciuna dintre ele. Uită-te în ChatGPT la **Settings > Usage** înainte și după o sesiune.
+
+### Încă două rezerve
+
 - OpenAI documentează pluginurile MCP personalizate pentru ChatGPT în browser. Nu am încercat aplicațiile ChatGPT de mobil sau de desktop și nu afirm nimic despre ele.
-- Secure MCP Tunnel a fost anunțat pentru clienții enterprise. Dacă planul tău nu îl oferă pentru pluginuri personale, repochat nu poate schimba asta.
+- [Pagina de ajutor](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta) a OpenAI numește Business și Enterprise/Edu pentru serverele MCP personalizate și nu pomenește Plus sau Pro. Pe contul meu Plus a mers. Dacă merge și pe unul nou va arăta [testul de entitlement](docs/design/entitlement-test.md), care nu a fost rulat încă.
 
-Dacă lucrezi deja doar în Codex sau în Claude Code și nu dai niciodată de limită, probabil că nu ai nevoie de el.
+Dacă lucrezi deja în Codex sau în Claude Code și ești mulțumit acolo, probabil că nu ai nevoie de el.
 
 ## Pornire rapidă
 
