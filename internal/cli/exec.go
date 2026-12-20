@@ -434,7 +434,8 @@ func cmdTasks(c *console, args []string) int {
 		c.fail("%v", err)
 		return 1
 	}
-	if _, err := jobs.ParseTasks(data); err != nil {
+	tasks, err := jobs.ParseTasks(data)
+	if err != nil {
 		c.fail("%v", err)
 		return 1
 	}
@@ -456,6 +457,12 @@ func cmdTasks(c *console, args []string) int {
 		return 0
 	}
 	c.say("Accepting it lets ChatGPT ask for these commands. Each run still needs `repochat approve`.")
+	for _, t := range tasks {
+		if t.Modules {
+			c.warn("modules = \"cache\": a job can read, and print to ChatGPT, the source of every module in this commit's go.sum, private ones too")
+			break
+		}
+	}
 	if !c.confirm("Accept exactly this file?", false) {
 		if c.interrupted {
 			return 130

@@ -161,6 +161,13 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 	if err != nil {
 		return nil, nil, err
 	}
+	if task.Modules {
+		entry, err := r.modules(ctx, ask.Session)
+		if err != nil {
+			return nil, nil, err
+		}
+		t.withModules(entry)
+	}
 	argv[0] = t.program
 	runner, err := runnerDigest()
 	if err != nil {

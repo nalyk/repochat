@@ -734,7 +734,7 @@ func (s *Store) Prune(before time.Time) error {
 			return err
 		}
 	}
-	return nil
+	return s.pruneModules(before)
 }
 
 // stop asks the job's supervisor to end it.
