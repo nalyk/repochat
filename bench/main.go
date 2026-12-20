@@ -22,6 +22,7 @@ const usage = `usage: go run ./bench <command> [options]
   note    -run DIR -kind KIND [TEXT]       record one event (see -h for kinds)
   cut     -run DIR -pid PID                kill a participant once its edit is on disk
   done    -run DIR                         the participant says it is finished
+  judge   -run DIR [-item NAME [-no] WHY]    show the rubric, or record a reader's answer
   grade   -run DIR [-run-code] [-reject R] check the result
   report  DIR...                           compare graded runs
 
@@ -39,7 +40,8 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 	fs.SetOutput(errw)
 	tasks := fs.String("tasks", "bench/testdata", "task `directory`")
 	dir := fs.String("run", "", "run `directory`")
-	var task, arm, kind, reject string
+	var task, arm, kind, reject, item string
+	var no bool
 	var runCode bool
 	var pid int
 	switch args[0] {
@@ -53,6 +55,9 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 	case "grade":
 		fs.BoolVar(&runCode, "run-code", false, "allow the task's checks to run code the model wrote, unsandboxed, on this machine")
 		fs.StringVar(&reject, "reject", "", "`reason` a reader found the result wrong although the checks pass")
+	case "judge":
+		fs.StringVar(&item, "item", "", "`name` of an item of the rubric; without it the rubric is shown")
+		fs.BoolVar(&no, "no", false, "the item does not hold")
 	case "list", "start", "done", "report":
 	default:
 		fmt.Fprint(errw, usage)
@@ -124,6 +129,21 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 				return err
 			}
 			if err := r.note("disruption", seen, now()); err != nil {
+				return err
+			}
+			return r.save()
+		case "judge":
+			t, err := loadTask(*tasks, r.Task)
+			if err != nil {
+				return err
+			}
+			if item == "" {
+				for _, c := range t.Rubric {
+					fmt.Fprintf(out, "%s: %s\n", c.Name, c.Asks)
+				}
+				return nil
+			}
+			if err := r.judge(t, item, !no, strings.Join(fs.Args(), " ")); err != nil {
 				return err
 			}
 			return r.save()

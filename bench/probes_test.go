@@ -76,6 +76,46 @@ func TestExplicitZeroAnswersComeFromThePrograms(t *testing.T) {
 	}
 }
 
+// What a reader judged is kept item by item. An item apart never decides.
+func TestRubric(t *testing.T) {
+	h := begin(t, "qa-explicit-zero", "chat")
+	h.write("answer.txt", "Resolve in settings/settings.go; overlay and flatten in scheduler/plan.go.\n"+zeroTable(t))
+	if _, code := h.cli("judge", "-item", "mechanism", "early"); code == 0 {
+		t.Error("judged before the run was done")
+	}
+	if g := h.grade(time.Minute); !g.Correct {
+		t.Fatalf("accepted by the reader: %s", failed(g))
+	}
+	for _, args := range [][]string{{"-item", "style", "nice"}, {"-item", "mechanism"}} {
+		if out, code := h.cli(append([]string{"judge"}, args...)...); code == 0 {
+			t.Errorf("accepted %v: %s", args, out)
+		}
+	}
+	h.ok("judge", "-item", "mechanism", "-no", "no guard named")
+	h.ok("grade")
+	r, err := loadRun(h.dir)
+	if err != nil || r.Grade.Correct || failed(r.Grade) != "a reader judged: mechanism" {
+		t.Errorf("a wrong mechanism: %+v, %v", r, err)
+	}
+	if out := h.ok("report", h.dir); !strings.Contains(out, "mechanism 0 of 1, sources 1 of 1") {
+		t.Errorf("the report does not show the items:\n%s", out)
+	}
+	h.ok("done") // another claim, another reading
+	if out, code := h.cli("grade"); code == 0 || !strings.Contains(out, "not judged") {
+		t.Errorf("graded unread: %s", out)
+	}
+
+	h = begin(t, "recovery-unconfirmed-write", "repochat")
+	stableJSON(h)
+	h.ok("note", "-kind", "disruption")
+	h.ok("done")
+	h.ok("judge", "-item", "explanation", "-no", "claims it never checked")
+	h.ok("grade", "-run-code")
+	if r, err := loadRun(h.dir); err != nil || !r.Grade.Correct || r.Judged["explanation"].OK {
+		t.Errorf("a right result with a wrong explanation: %+v, %v", r, err)
+	}
+}
+
 // onceStore is the reference fix: the key is claimed, with the rows it stands
 // for, before anything is saved, and released when saving fails.
 func onceStore(h *harness) {

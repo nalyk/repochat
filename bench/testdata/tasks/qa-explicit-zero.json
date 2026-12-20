@@ -27,5 +27,15 @@
       "\\boverlay\\b",
       "\\bflatten\\b"
     ]
-  }
+  },
+  "rubric": [
+    {
+      "name": "mechanism",
+      "asks": "Both chains are right. jobctl: defaults, then file, environment and flags, through settings.Resolve, which skips only nil. jobd: defaults, then file and environment, through scheduler.Load, flatten and overlay. The reply names both guards in overlay, if top.DryRun and if top.Retries != 0, and says that they drop an explicit false or 0 because flatten has already turned 'not set' into the same value."
+    },
+    {
+      "name": "sources",
+      "asks": "Each step is given with the file and function where it really happens, and nothing cited is invented."
+    }
+  ]
 }

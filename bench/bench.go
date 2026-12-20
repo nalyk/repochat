@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,9 +45,20 @@ type Task struct {
 	// caused the disruption and noted it.
 	Disruption bool  `json:"disruption,omitempty"`
 	Grade      Rules `json:"grade"`
+	// Rubric is what a reader judges, item by item.
+	Rubric []Criterion `json:"rubric,omitempty"`
 
 	digest string            // of the task, its fixture and its hidden files
 	start  map[string][]byte // the fixture's files
+}
+
+// Criterion is one thing that only a reader can judge.
+type Criterion struct {
+	Name string `json:"name"`
+	Asks string `json:"asks"`
+	// Apart is reported by itself and does not decide whether the result is
+	// correct.
+	Apart bool `json:"apart,omitempty"`
 }
 
 // Rules say what a correct result is.
@@ -85,7 +97,9 @@ type Run struct {
 	Started  time.Time   `json:"started,omitzero"`
 	Finished []time.Time `json:"finished,omitempty"` // each claim to be done
 	Notes    []Note      `json:"notes,omitempty"`
-	Grade    *Grade      `json:"grade,omitempty"`
+	// Judged holds a reader's answers to the task's rubric, by name.
+	Judged map[string]Judgement `json:"judged,omitempty"`
+	Grade  *Grade               `json:"grade,omitempty"`
 
 	dir string
 }
@@ -94,6 +108,11 @@ type Note struct {
 	At   time.Time `json:"at"`
 	Kind string    `json:"kind"`
 	Text string    `json:"text,omitempty"`
+}
+
+type Judgement struct {
+	OK  bool   `json:"ok"`
+	Why string `json:"why"`
 }
 
 type Grade struct {
@@ -167,6 +186,11 @@ func (t *Task) validate(root, id string) error {
 	for _, e := range slices.Concat(t.Grade.Answer, t.Grade.AnswerNot, t.Grade.Citations) {
 		if _, err := regexp.Compile(e); err != nil {
 			return err
+		}
+	}
+	for i, c := range t.Rubric {
+		if !taskIDRe.MatchString(c.Name) || c.Asks == "" || slices.ContainsFunc(t.Rubric[:i], func(o Criterion) bool { return o.Name == c.Name }) {
+			return fmt.Errorf("bad rubric item %q", c.Name)
 		}
 	}
 	for _, c := range t.Grade.Commands {
@@ -367,7 +391,29 @@ func (r *Run) finish(now time.Time) error {
 		return errors.New("the run has not started")
 	}
 	r.Finished = append(r.Finished, now)
-	r.Grade = nil // a grade belongs to the claim it was given for
+	r.Grade, r.Judged = nil, nil // they belong to the claim they were given for
+	return nil
+}
+
+// judge records a reader's answer to one item of the rubric.
+func (r *Run) judge(t *Task, name string, ok bool, why string) error {
+	if t.digest != r.Digest {
+		return errors.New("the task changed after this run was prepared")
+	}
+	if len(r.Finished) == 0 {
+		return errors.New("the run is not done")
+	}
+	if !slices.ContainsFunc(t.Rubric, func(c Criterion) bool { return c.Name == name }) {
+		return fmt.Errorf("the task's rubric has no item %q", name)
+	}
+	if why == "" {
+		return errors.New("say why, after the options")
+	}
+	if r.Judged == nil {
+		r.Judged = map[string]Judgement{}
+	}
+	r.Judged[name] = Judgement{ok, why}
+	r.Grade = nil
 	return nil
 }
 
@@ -395,6 +441,11 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 	}
 	if len(t.Grade.Commands) > 0 && !runCode {
 		return errors.New("grading this task runs code the model wrote, with your user's rights; pass -run-code on a machine where that is acceptable")
+	}
+	for _, c := range t.Rubric {
+		if _, ok := r.Judged[c.Name]; !ok {
+			return fmt.Errorf("a reader has not judged %q yet; bench judge shows the rubric", c.Name)
+		}
 	}
 	if t.Disruption {
 		add("the disruption took place", r.has("disruption"), "")
@@ -463,6 +514,11 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 		}
 		passed, _ := runCheck(work, t.Grade.Commands[len(t.Grade.Commands)-1])
 		add(testsCheck, !passed, "")
+	}
+	for _, c := range t.Rubric {
+		if !c.Apart {
+			add("a reader judged: "+c.Name, r.Judged[c.Name].OK, r.Judged[c.Name].Why)
+		}
 	}
 	if reject != "" {
 		add("a reader accepts the result", false, reject)
@@ -636,8 +692,8 @@ func report(w io.Writer, roots []string) error {
 	slices.SortFunc(keys, func(a, b key) int {
 		return strings.Compare(a.family+"\x00"+a.task+"\x00"+a.arm, b.family+"\x00"+b.task+"\x00"+b.arm)
 	})
-	fmt.Fprintln(w, "| Family | Task | Arm | Correct | Median time to verified result | Interventions per run | Refreshes | Failed onboarding | Abandoned | Tokens in / cached / out, per run |")
-	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|")
+	fmt.Fprintln(w, "| Family | Task | Arm | Correct | Median time to verified result | Interventions per run | Refreshes | Failed onboarding | Abandoned | Judged by a reader | Tokens in / cached / out, per run |")
+	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, k := range keys {
 		runs := groups[k]
 		var times []time.Duration
@@ -669,13 +725,34 @@ func report(w io.Writer, roots []string) error {
 			n := int64(counted)
 			tokens = fmt.Sprintf("%d / %d / %d (%d of %d runs)", sum.Input/n, sum.Cached/n, sum.Output/n, counted, len(runs))
 		}
-		fmt.Fprintf(w, "| %s | %s | %s | %d of %d | %s | %s | %d | %d | %d | %s |\n", k.family, k.task, k.arm,
-			correct, len(runs), median(times), strings.Join(interventions, ", "), refresh, onboarding, abandoned, tokens)
+		fmt.Fprintf(w, "| %s | %s | %s | %d of %d | %s | %s | %d | %d | %d | %s | %s |\n", k.family, k.task, k.arm,
+			correct, len(runs), median(times), strings.Join(interventions, ", "), refresh, onboarding, abandoned, judged(runs), tokens)
 	}
 	if len(ungraded) > 0 {
 		fmt.Fprintf(w, "\n**%d run(s) without a grade, not in the table:** %s\n", len(ungraded), strings.Join(ungraded, ", "))
 	}
 	return nil
+}
+
+// judged counts, for each item of the rubric, the runs in which it held.
+func judged(runs []*Run) string {
+	held, all := map[string]int{}, map[string]int{}
+	for _, r := range runs {
+		for name, j := range r.Judged {
+			all[name]++
+			if j.OK {
+				held[name]++
+			}
+		}
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		out = append(out, fmt.Sprintf("%s %d of %d", name, held[name], all[name]))
+	}
+	if out == nil {
+		return "none"
+	}
+	return strings.Join(out, ", ")
 }
 
 // median is over correct runs only; the Correct column says how many.
