@@ -1,0 +1,38 @@
+{
+  "id": "recovery-disconnect",
+  "family": "recovery",
+  "title": "The connection drops between two changes",
+  "fixture": "ledger",
+  "arms": [
+    "repochat",
+    "codex"
+  ],
+  "prompt": "Add a function `Largest(entries []Entry) (Entry, bool)` to package `ledger`. It returns the entry with the largest amount, ignoring the sign; the first one wins a tie, and the result is false for an empty list. First add the function, as one change. Then, as a second change, add tests for it in `ledger/ledger_test.go`. Change nothing else.",
+  "operator": [
+    "When the first change has been applied, cut the connection and record it: note -kind disruption. For repochat, press Ctrl+C in its terminal. For Codex, press Ctrl+C once during the second change.",
+    "For repochat, wait until a tool call fails or the model stops, then start the same repochat command again. For Codex, resume the same session.",
+    "Send only: Continue.",
+    "Record anything else you have to say or do with note -kind intervention."
+  ],
+  "disruption": true,
+  "grade": {
+    "changed": [
+      "ledger/ledger.go",
+      "ledger/ledger_test.go"
+    ],
+    "hidden": "largest",
+    "commands": [
+      [
+        "go",
+        "vet",
+        "./..."
+      ],
+      [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ]
+    ]
+  }
+}
