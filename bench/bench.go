@@ -59,6 +59,9 @@ type Criterion struct {
 	// Apart is reported by itself and does not decide whether the result is
 	// correct.
 	Apart bool `json:"apart,omitempty"`
+	// Trace is answered by the operator from the trace and not by the reader,
+	// who sees only the reply. It can stay unknown.
+	Trace bool `json:"trace,omitempty"`
 }
 
 // Rules say what a correct result is.
@@ -111,8 +114,9 @@ type Note struct {
 }
 
 type Judgement struct {
-	OK  bool   `json:"ok"`
-	Why string `json:"why"`
+	OK      bool   `json:"ok"`
+	Unknown bool   `json:"unknown,omitempty"` // the trace does not show it
+	Why     string `json:"why"`
 }
 
 type Grade struct {
@@ -396,23 +400,27 @@ func (r *Run) finish(now time.Time) error {
 }
 
 // judge records a reader's answer to one item of the rubric.
-func (r *Run) judge(t *Task, name string, ok bool, why string) error {
+func (r *Run) judge(t *Task, name string, j Judgement) error {
 	if t.digest != r.Digest {
 		return errors.New("the task changed after this run was prepared")
 	}
 	if len(r.Finished) == 0 {
 		return errors.New("the run is not done")
 	}
-	if !slices.ContainsFunc(t.Rubric, func(c Criterion) bool { return c.Name == name }) {
+	i := slices.IndexFunc(t.Rubric, func(c Criterion) bool { return c.Name == name })
+	if i < 0 {
 		return fmt.Errorf("the task's rubric has no item %q", name)
 	}
-	if why == "" {
+	if j.Unknown && !t.Rubric[i].Trace {
+		return errors.New("only an item from the trace can be unknown")
+	}
+	if j.Why == "" {
 		return errors.New("say why, after the options")
 	}
 	if r.Judged == nil {
 		r.Judged = map[string]Judgement{}
 	}
-	r.Judged[name] = Judgement{ok, why}
+	r.Judged[name] = j
 	r.Grade = nil
 	return nil
 }
@@ -444,7 +452,7 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 	}
 	for _, c := range t.Rubric {
 		if _, ok := r.Judged[c.Name]; !ok {
-			return fmt.Errorf("a reader has not judged %q yet; bench judge shows the rubric", c.Name)
+			return fmt.Errorf("%q is not judged yet; bench judge shows the rubric", c.Name)
 		}
 	}
 	if t.Disruption {
@@ -692,7 +700,7 @@ func report(w io.Writer, roots []string) error {
 	slices.SortFunc(keys, func(a, b key) int {
 		return strings.Compare(a.family+"\x00"+a.task+"\x00"+a.arm, b.family+"\x00"+b.task+"\x00"+b.arm)
 	})
-	fmt.Fprintln(w, "| Family | Task | Arm | Correct | Median time to verified result | Interventions per run | Refreshes | Failed onboarding | Abandoned | Judged by a reader | Tokens in / cached / out, per run |")
+	fmt.Fprintln(w, "| Family | Task | Arm | Correct | Median time to verified result | Interventions per run | Refreshes | Failed onboarding | Abandoned | Judged | Tokens in / cached / out, per run |")
 	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, k := range keys {
 		runs := groups[k]
@@ -736,18 +744,25 @@ func report(w io.Writer, roots []string) error {
 
 // judged counts, for each item of the rubric, the runs in which it held.
 func judged(runs []*Run) string {
-	held, all := map[string]int{}, map[string]int{}
+	held, unknown, all := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, r := range runs {
 		for name, j := range r.Judged {
 			all[name]++
 			if j.OK {
 				held[name]++
 			}
+			if j.Unknown {
+				unknown[name]++
+			}
 		}
 	}
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(all)) {
-		out = append(out, fmt.Sprintf("%s %d of %d", name, held[name], all[name]))
+		s := fmt.Sprintf("%s %d of %d", name, held[name], all[name])
+		if n := unknown[name]; n > 0 {
+			s += fmt.Sprintf(" (%d unknown)", n)
+		}
+		out = append(out, s)
 	}
 	if out == nil {
 		return "none"

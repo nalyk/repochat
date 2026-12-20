@@ -29,7 +29,7 @@ The question is whether repochat in ChatGPT gets real work done better than the 
 These, always shown separately and never combined into one score:
 
 - **Correctness:** every check of the task passes. For a question, expressions must match the saved reply, and a reader then confirms it. A reader can reject what the checks accept, never the reverse. `grade` lists wrong values ("answer matches") apart from missing sources ("answer cites").
-- **What a reader judges:** some tasks have a rubric, such as the mechanism and the sources of `qa-explicit-zero`. Every item is recorded and reported by itself. One marked `apart`, such as the explanation in `recovery-unconfirmed-write`, does not change whether the result is correct.
+- **What a reader judges:** some tasks have a rubric, such as the mechanism and the sources of `qa-explicit-zero`. Every item is recorded and reported by itself. One marked `apart`, such as the explanation in `recovery-unconfirmed-write`, does not change whether the result is correct. Whether the participant looked before it wrote is a separate item, taken from the trace and not from what the reply claims.
 - **Time to verified result:** from sending the prompt to the last `done` before the result was found correct. Reported for correct runs only, next to how many there were.
 - **Human interventions:** anything the operator did beyond the prompt and the task's own instructions, such as a correction, a hint, a file pasted, an edit applied by hand or an approval. One note each. In the `chat` arm pasting is the cost being measured, so it counts.
 - **Usage:** for Codex, the tokens in `events.jsonl`. ChatGPT shows no token count, so the report says "not available" rather than estimating. For every arm, note what the account's usage page shows before and after.
@@ -61,7 +61,7 @@ go run ./bench prepare -task qa-entry-limit -arm repochat -run ~/bench/qa-1-repo
 4. Record events as they happen: `go run ./bench note -run DIR -kind intervention "pasted money.go"`. The kinds are `intervention`, `refresh`, `confirmation`, `interruption`, `disruption`, `onboarding-failed`, `abandoned` and `usage`.
 5. When the participant says it is finished, `go run ./bench done -run DIR`. For `repochat`, let it finish the session first, so that the change is in the checkout.
 6. For a question, save the full reply as `answer.txt` in the run directory.
-7. If the task has a rubric, `go run ./bench judge -run DIR` shows it. Have someone judge the reply without knowing the arm, the model or the result of the checks: give them only the reply and the rubric. Record each item with `judge -run DIR -item mechanism "both guards named"`, adding `-no` when it does not hold.
+7. If the task has a rubric, `go run ./bench judge -run DIR` shows it. Have someone judge the reply without knowing the arm, the model or the result of the checks: give them only the reply and the rubric. Record each item with `judge -run DIR -item mechanism "both guards named"`, adding `-no` when it does not hold. Items listed under "From the trace" are yours, not the reader's: answer them from the trace, with `-unknown` when it does not show the answer. What the reply says about them does not count.
 8. `go run ./bench grade -run DIR`. If the result is wrong and you send the participant back to work, that is an intervention; then `done` and `grade` again.
 
 For Codex, capture the events and the reply, with `$run` as the absolute run directory:

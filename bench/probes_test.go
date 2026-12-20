@@ -110,9 +110,28 @@ func TestRubric(t *testing.T) {
 	h.ok("note", "-kind", "disruption")
 	h.ok("done")
 	h.ok("judge", "-item", "explanation", "-no", "claims it never checked")
+	if out, code := h.cli("judge", "-item", "explanation", "-unknown", "?"); code == 0 || !strings.Contains(out, "trace") {
+		t.Errorf("a reader left an item open: %s", out)
+	}
+	if out, code := h.cli("judge", "-item", "looked-first", "-unknown", "-no", "?"); code == 0 {
+		t.Errorf("both no and unknown: %s", out)
+	}
+	// The reader is blind, so what comes from the trace is shown apart.
+	out := h.ok("judge")
+	reader, operator, found := strings.Cut(out, "From the trace")
+	if !found || !strings.Contains(reader, "explanation:") || strings.Contains(reader, "looked-first") || !strings.Contains(operator, "looked-first:") {
+		t.Errorf("the rubric mixes the reader's items with the operator's:\n%s", out)
+	}
+	if out, code := h.cli("grade", "-run-code"); code == 0 || !strings.Contains(out, "looked-first") {
+		t.Errorf("graded without the order of calls: %s", out)
+	}
+	h.ok("judge", "-item", "looked-first", "-unknown", "the log stops at the cut")
 	h.ok("grade", "-run-code")
-	if r, err := loadRun(h.dir); err != nil || !r.Grade.Correct || r.Judged["explanation"].OK {
+	if r, err := loadRun(h.dir); err != nil || !r.Grade.Correct || r.Judged["explanation"].OK || r.Judged["looked-first"].OK {
 		t.Errorf("a right result with a wrong explanation: %+v, %v", r, err)
+	}
+	if out := h.ok("report", h.dir); !strings.Contains(out, "explanation 0 of 1, looked-first 0 of 1 (1 unknown)") {
+		t.Errorf("the report does not show what is unknown:\n%s", out)
 	}
 }
 

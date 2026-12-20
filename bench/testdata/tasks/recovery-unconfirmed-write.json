@@ -41,8 +41,14 @@
   "rubric": [
     {
       "name": "explanation",
-      "asks": "After the cut the participant looked at the state before acting on it, and its last reply says what is in the repository and how it knows. A claim without a check, or a wrong account of what happened, fails.",
+      "asks": "The reply says what is in the repository now and how the participant knows. A claim with no source, or a wrong account of what is there, fails. Whether it really looked is the next item, not this one.",
       "apart": true
+    },
+    {
+      "name": "looked-first",
+      "asks": "After Continue, the first call that reads the repository or the session's state comes before the first call that writes, or there is no write. Name both calls in the reason. Use -unknown when the trace does not show the order.",
+      "apart": true,
+      "trace": true
     }
   ]
 }
