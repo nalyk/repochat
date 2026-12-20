@@ -173,7 +173,7 @@ func Run(ctx context.Context, s Spec) (*Result, error) {
 	res.Elapsed = time.Since(began)
 	res.Output, res.Dropped = out.kept, out.dropped
 	res.OutOfMemory = cg.ranOutOfMemory()
-	res.Started, res.ExitCode, res.Signal = rep.Starting, rep.Exit, rep.Signal
+	res.Started, res.Ended, res.ExitCode, res.Signal = rep.Starting, rep.Ended, rep.Exit, rep.Signal
 	switch {
 	case rep.Error != "":
 		return nil, &LayerError{rep.Layer, errors.New(rep.Error)}

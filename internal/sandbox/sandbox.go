@@ -59,7 +59,10 @@ type Limits struct {
 type Result struct {
 	// Started is false when the program certainly did not run. It is true
 	// from the moment the launcher was about to hand over to it.
-	Started     bool
+	Started bool
+	// Ended is true when the program's end was seen. ExitCode and Signal say
+	// nothing without it.
+	Ended       bool
 	ExitCode    int    // when the program exited by itself
 	Signal      string // when a signal ended it
 	TimedOut    bool
@@ -72,7 +75,7 @@ type Result struct {
 
 // OK reports whether the program ran to its end and exited with 0.
 func (r *Result) OK() bool {
-	return r.Started && r.ExitCode == 0 && r.Signal == "" && !r.TimedOut && !r.Cancelled && !r.OutOfMemory
+	return r.Started && r.Ended && r.ExitCode == 0 && r.Signal == "" && !r.TimedOut && !r.Cancelled && !r.OutOfMemory
 }
 
 // LayerError names the isolation layer that could not be set up or did not

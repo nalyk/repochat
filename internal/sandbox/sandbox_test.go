@@ -442,7 +442,7 @@ func TestEscape(t *testing.T) {
 	// is unknown, and it is never taken for a pass.
 	r, err := Run(context.Background(), spec(probe, work, "kill-init"))
 	ignored := err == nil && r.OK()
-	lost := err != nil && r != nil && r.Started
+	lost := err != nil && r != nil && r.Started && !r.OK()
 	if !ignored && !lost {
 		t.Errorf("kill-init: %+v, %v", r, err)
 	}
@@ -541,14 +541,56 @@ func jobCgroups(t *testing.T, known ...string) []string {
 func mark(t *testing.T) string { return fmt.Sprintf("mark-%d-%d", os.Getpid(), time.Now().UnixNano()) }
 
 // marked reports whether a probe holding mark in its arguments is running.
-func marked(mark string) bool {
+func marked(mark string) bool { return markedPID(mark) != 0 }
+
+func markedPID(mark string) int {
 	all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 	for _, p := range all {
 		if b, _ := os.ReadFile(p); bytes.HasPrefix(b, []byte("/proc/self/exe\x00sleep\x00"+mark)) || bytes.HasPrefix(b, []byte("/probe/probe\x00sleep\x00"+mark)) {
-			return true
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(p)))
+			return pid
 		}
 	}
-	return false
+	return 0
+}
+
+// A job whose process 1 is gone may have done anything. That is no success.
+func TestLost(t *testing.T) {
+	need(t)
+	mark := mark(t)
+	type end struct {
+		r   *Result
+		err error
+	}
+	ended := make(chan end, 1)
+	s := spec(probe, t.TempDir(), "sleep", mark)
+	go func() {
+		r, err := Run(context.Background(), s)
+		ended <- end{r, err}
+	}()
+	waitFor(t, "the job runs", func() bool { return marked(mark) })
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", markedPID(mark)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(b), ") ")
+	parent, err := strconv.Atoi(strings.Fields(rest)[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", parent)); !strings.HasPrefix(string(b), initName) {
+		t.Fatalf("the job's parent is %q", b)
+	}
+	if err := syscall.Kill(parent, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	e := <-ended
+	if e.err == nil || e.r == nil || !e.r.Started || e.r.OK() {
+		t.Errorf("%+v, %v", e.r, e.err)
+	}
+	if marked(mark) {
+		t.Error("the job outlived its process 1")
+	}
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {
