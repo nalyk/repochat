@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +72,32 @@ type ProjectOptions struct {
 	// Pinned are patterns of files taken from the commit the session started
 	// at, whatever the session did to them.
 	Pinned []string
+	// PinnedToo are more such patterns, when there are any in Pinned. They may
+	// match nothing.
+	PinnedToo []string
+}
+
+// UntestedError refuses a projection with pinned files that would leave out
+// something the pinned files are there to check, or one of them.
+type UntestedError struct {
+	Files    []string // sorted; withheld ones are only counted
+	Withheld int
+}
+
+func (e *UntestedError) Error() string {
+	var what []string
+	if n := len(e.Files); n > 0 {
+		first := e.Files[:min(n, 10)]
+		what = append(what, fmt.Sprintf("%q", first))
+		if n > len(first) {
+			what = append(what, fmt.Sprintf("%d more", n-len(first)))
+		}
+	}
+	if e.Withheld > 0 {
+		what = append(what, fmt.Sprintf("%d withheld file(s)", e.Withheld))
+	}
+	return "a pinned run would say nothing about " + strings.Join(what, " and ") +
+		": each is a pinned file, or was changed since the session started, and cannot be in the job's copy (binary, too large, withheld, a line over 64 KiB, or a link to something not in the copy)"
 }
 
 // ProjectedFile is one entry of a projection.
@@ -94,6 +121,12 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 	pinned, err := CompileGlobs(o.Pinned)
 	if err != nil {
 		return nil, err
+	}
+	var too []*Glob
+	if len(pinned) > 0 {
+		if too, err = CompileGlobs(o.PinnedToo); err != nil {
+			return nil, err
+		}
 	}
 	if list, err := os.ReadDir(dst); err != nil || len(list) > 0 {
 		return nil, errors.Join(err, errors.New("a projection is written into an existing empty directory"))
@@ -127,7 +160,7 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 			err = errors.Join(err, emptyDir(dst))
 		}
 	}()
-	return s.reader().project(ctx, pol, head, rec.Base, pinned, dst)
+	return s.reader().project(ctx, pol, head, rec.Base, pinned, too, dst)
 }
 
 // Base returns a file as it was in the commit the open session started at,
@@ -240,17 +273,19 @@ type treeEntry struct {
 }
 
 // project copies commit's files into dst, except that those matching pinned
-// are base's.
-func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pinned []*Glob, dst string) (*Projection, error) {
+// or too are base's.
+func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pinned, too []*Glob, dst string) (*Projection, error) {
 	entries, err := r.treeEntries(ctx, commit)
 	if err != nil {
 		return nil, err
 	}
 	fixed, own := map[string]bool{}, map[string]treeEntry{}
+	before := map[string]treeEntry{} // base's files, with pinned ones only
+	all := slices.Concat(pinned, too)
 	if len(pinned) > 0 {
 		kept := entries[:0]
 		for _, e := range entries {
-			if matchAny(pinned, e.path) {
+			if matchAny(all, e.path) {
 				own[e.path] = e
 			} else {
 				kept = append(kept, e)
@@ -261,7 +296,8 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 			return nil, err
 		}
 		for _, e := range was {
-			if matchAny(pinned, e.path) {
+			before[e.path] = e
+			if matchAny(all, e.path) {
 				fixed[e.path] = true
 				kept = append(kept, e)
 			}
@@ -281,19 +317,33 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 			return nil, err
 		}
 	}
+	// What is left out matters to a pinned run when it is one of the owner's
+	// checks, or when the session may have put something there to be missed.
+	untested := &UntestedError{}
+	omit := func(e treeEntry, why string) {
+		p.Omitted[why]++
+		if was := before[e.path]; len(pinned) == 0 || was.oid == e.oid && was.mode == e.mode && !matchAny(pinned, e.path) {
+			return
+		}
+		if why == OmitWithheld {
+			untested.Withheld++
+		} else {
+			untested.Files = append(untested.Files, e.path)
+		}
+	}
 	var files, links []treeEntry
 	var total int64
 	for _, e := range entries {
 		switch {
 		case pol.Check(e.path) != "":
-			p.Omitted[OmitWithheld]++
+			omit(e, OmitWithheld)
 		case e.mode == "160000":
 			if err := os.MkdirAll(filepath.Join(dst, filepath.FromSlash(e.path)), 0o755); err != nil {
 				return nil, err
 			}
 			p.add(e, nil, 0)
 		case e.size > maxRevBlobBytes:
-			p.Omitted[OmitTooLarge]++
+			omit(e, OmitTooLarge)
 		case e.mode == "120000":
 			links = append(links, e)
 		case e.mode == "100644" || e.mode == "100755":
@@ -309,12 +359,12 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 
 	// A link is created after all files, so that none is written through one.
 	err = r.blobs(ctx, files, func(e treeEntry, data []byte) error {
-		out, masked, omit, err := r.projectText(ctx, data)
+		out, masked, why, err := r.projectText(ctx, data)
 		if err != nil {
 			return err
 		}
-		if omit != "" {
-			p.Omitted[omit]++
+		if why != "" {
+			omit(e, why)
 			return nil
 		}
 		perm := os.FileMode(0o644)
@@ -339,20 +389,30 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 	if err != nil {
 		return nil, err
 	}
-	if err := r.projectLinks(ctx, p, links, dst); err != nil {
+	lost, err := r.projectLinks(ctx, p, links, dst)
+	if err != nil {
 		return nil, err
+	}
+	for _, e := range lost {
+		omit(e, OmitLink)
+	}
+	if len(untested.Files) > 0 || untested.Withheld > 0 {
+		sort.Strings(untested.Files)
+		return nil, untested
 	}
 	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
 	p.Digest = p.digest(p.Files, pol.hash, r.red.Enabled())
 	if len(pinned) > 0 {
 		var files []ProjectedFile
+		checks := false
 		for _, f := range p.Files {
 			if fixed[f.Path] {
+				checks = checks || matchAny(pinned, f.Path)
 				files = append(files, f)
 				p.Pinned = append(p.Pinned, f.Path)
 			}
 		}
-		if len(files) == 0 {
+		if !checks {
 			return nil, errors.New("no file of the commit the session started at matches the pinned patterns")
 		}
 		p.PinnedDigest = p.digest(files, pol.hash, r.red.Enabled())
@@ -415,9 +475,10 @@ func (p *Projection) digest(files []ProjectedFile, policy string, masking bool) 
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// projectLinks creates the links that lead to something in the copy. One that
+// projectLinks creates the links that lead to something in the copy, and
+// returns the others. One that
 // leads to another link waits for that one; a circle leads nowhere.
-func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntry, dst string) error {
+func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntry, dst string) (lost []treeEntry, err error) {
 	there := map[string]bool{}
 	add := func(rel string) {
 		for ; rel != "." && !there[rel]; rel = path.Dir(rel) {
@@ -432,12 +493,12 @@ func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntr
 		target string
 	}
 	var left []link
-	err := r.blobs(ctx, links, func(e treeEntry, data []byte) error {
+	err = r.blobs(ctx, links, func(e treeEntry, data []byte) error {
 		left = append(left, link{e, string(data)})
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	made := map[string]string{} // path → target
 	for again := true; again; {
@@ -450,10 +511,10 @@ func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntr
 			}
 			at := filepath.Join(dst, filepath.FromSlash(l.path))
 			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
-				return err
+				return nil, err
 			}
 			if err := os.Symlink(l.target, at); err != nil {
-				return err
+				return nil, err
 			}
 			p.add(l.treeEntry, []byte(l.target), 0)
 			made[l.path] = l.target
@@ -462,10 +523,10 @@ func (r *Repo) projectLinks(ctx context.Context, p *Projection, links []treeEntr
 		}
 		left = wait
 	}
-	if len(left) > 0 {
-		p.Omitted[OmitLink] += len(left)
+	for _, l := range left {
+		lost = append(lost, l.treeEntry)
 	}
-	return nil
+	return lost, nil
 }
 
 // leadsInside follows the target of the link at rel as the kernel would: each

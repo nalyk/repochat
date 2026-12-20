@@ -402,6 +402,11 @@ func TestProjectPinned(t *testing.T) {
 		t.Errorf("after an edit: %+v, %v", next, err)
 	}
 
+	// Other patterns may match nothing, and do not stand in for the owner's.
+	o.PinnedToo = []string{"a.go", "nothing"}
+	if q, err := c.s.Project(bg, o, t.TempDir()); err != nil || !slices.Contains(q.Pinned, "a.go") || !slices.Equal(q.Replaced, []string{"a.go", "a_test.go"}) {
+		t.Errorf("more pins: %+v, %v", q, err)
+	}
 	o.Pinned = []string{"nothing/*"}
 	if _, err := c.s.Project(bg, o, t.TempDir()); err == nil {
 		t.Error("pins that match nothing were accepted")
@@ -507,5 +512,29 @@ func TestProjectionLinksStayInside(t *testing.T) {
 				t.Errorf("%s leads to %s, %v", name, real, err)
 			}
 		}
+	}
+}
+
+// With pins, a projection is refused when it would miss a change or a check,
+// and not for what was there before.
+func TestProjectPinnedMisses(t *testing.T) {
+	long := strings.Repeat("x", 100<<10) + "\n"
+	f := newSessionFixture(t, map[string]string{
+		"a_test.go": "check\n", "old.txt": long, "old.bin": "\x00\x01", "vendor/old.txt": long, "big_check": long,
+	})
+	s, info := f.start(t, Options{})
+	o := ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: []string{"*_test.go"}, PinnedToo: []string{"vendor"}}
+	p, err := s.Project(bg, o, t.TempDir())
+	if err != nil || p.Omitted[OmitLongLine] != 3 || p.Omitted[OmitBinary] != 1 {
+		t.Fatalf("unchanged files: %+v, %v", p, err)
+	}
+	o.Pinned = append(o.Pinned, "big_check")
+	var missed *UntestedError
+	dst := t.TempDir()
+	if _, err := s.Project(bg, o, dst); !errors.As(err, &missed) || !slices.Equal(missed.Files, []string{"big_check"}) {
+		t.Errorf("a check that cannot be copied: %v", err)
+	}
+	if left := tree(t, dst); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }

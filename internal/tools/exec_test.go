@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,9 +149,17 @@ func TestExecTools(t *testing.T) {
 			}
 		}()
 	}
+	// do calls run_task and, on a busy machine, waits on for the end.
+	do := func(a map[string]any) (string, map[string]any, error) {
+		text, m, err := f.call(t, "run_task", a)
+		for err == nil && slices.Contains([]any{"waiting", "approved", "spent", "running"}, m["state"]) && t.Context().Err() == nil {
+			text, m, err = f.call(t, "job_status", map[string]any{"session_id": id, "job_id": m["job_id"], "wait_seconds": 30})
+		}
+		return text, m, err
+	}
 	approve(true)
 	a := run("op-00003", "list", nil)
-	text, m, err = f.call(t, "run_task", a)
+	text, m, err = do(a)
 	if err != nil || m["state"] != "completed" || !strings.Contains(text, "command completed, exit 0") || m["cursor"] == nil {
 		t.Fatalf("%v\n%s", err, text)
 	}
@@ -181,7 +190,7 @@ func TestExecTools(t *testing.T) {
 	}
 
 	approve(false)
-	text, m, err = f.call(t, "run_task", run("op-00004", "version", nil))
+	text, m, err = do(run("op-00004", "version", nil))
 	if err != nil || m["state"] != "denied" {
 		t.Errorf("%v\n%s", err, text)
 	}
@@ -206,14 +215,14 @@ func TestExecTools(t *testing.T) {
 		t.Fatalf("finish without the required check: %v", err)
 	}
 	approve(true)
-	if text, m, err = f.call(t, "run_task", run("op-00005", "test", nil)); err != nil || m["state"] != "completed" {
+	if text, m, err = do(run("op-00005", "test", nil)); err != nil || m["state"] != "completed" {
 		t.Fatalf("%v\n%s", err, text)
 	}
 	if _, err := finish(); err == nil {
 		t.Fatal("a run of the session's own tests was enough")
 	}
 	approve(true)
-	if text, m, err = f.call(t, "run_task", run("op-00006", "test", map[string]any{"pinned": true})); err != nil || m["state"] != "completed" {
+	if text, m, err = do(run("op-00006", "test", map[string]any{"pinned": true})); err != nil || m["state"] != "completed" {
 		t.Fatalf("%v\n%s", err, text)
 	}
 	// The same call again tells the same, with the session gone.

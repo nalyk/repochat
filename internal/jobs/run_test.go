@@ -117,6 +117,9 @@ func probeTool(dir string) func(context.Context) (*tool, error) {
 // fails where that has to work, and skips on a developer's machine.
 func need(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("isolated execution is for Linux, and so is the probe")
+	}
 	dir := t.TempDir()
 	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "probe"), "../sandbox/testdata/probe")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
@@ -132,7 +135,7 @@ func need(t *testing.T) {
 	if err == nil {
 		return
 	}
-	if runtime.GOOS != "linux" || os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
+	if os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
 		t.Skipf("NOT TESTED, isolated execution does not work here: %v", err)
 	}
 	t.Fatalf("isolated execution does not work here: %v", err)
@@ -533,6 +536,45 @@ func TestPinnedTestsCannotBeSkipped(t *testing.T) {
 	}
 }
 
+// What the owner's tests call in vendor is the owner's too, and a change that
+// cannot be in the copy gets no pinned run.
+func TestPinnedRunCoversTheChange(t *testing.T) {
+	need(t)
+	if testing.Short() {
+		t.Skip("compiles Go in jobs")
+	}
+	helper := func(body string) string {
+		return "package assert\n\nimport \"testing\"\n\nfunc Equal(t *testing.T, a, b int) {" + body + "}\n"
+	}
+	const vendored = "vendor/example.test/assert/assert.go"
+	p := newProject(t, map[string]string{
+		"go.mod":             "module example.test/m\n\ngo 1.25\n\nrequire example.test/assert v1.0.0\n",
+		"vendor/modules.txt": "# example.test/assert v1.0.0\n## explicit; go 1.25\nexample.test/assert\n",
+		vendored:             helper("\n\tif a != b {\n\t\tt.Fatal(\"not equal\")\n\t}\n"),
+		"pkg/a/a.go":         "package a\n\nvar n = 3\n\nfunc N() int { return n }\n",
+		"pkg/a/a_test.go":    "package a\n\nimport (\n\t\"testing\"\n\n\t\"example.test/assert\"\n)\n\nfunc TestN(t *testing.T) { assert.Equal(t, N(), 3) }\n",
+	})
+	ask := p.ask("test")
+	ask.Pinned = true
+	p.run(ask, Completed)
+	p.edit(map[string]string{vendored: helper(""), "pkg/a/a.go": "package a\n\nfunc N() int { return 4 }\n"})
+	ask = p.ask("test")
+	ask.Pinned = true
+	if j, out := p.run(ask, Failed); !strings.Contains(out, "not equal") || !slices.Equal(j.Result.Inputs.Replaced, []string{vendored}) {
+		t.Errorf("%+v\n%s", j.Result.Inputs, out)
+	}
+	p.edit(map[string]string{"pkg/a/z.go": "package a\n\n// " + strings.Repeat("x", 100<<10) + "\n"})
+	ask = p.ask("test")
+	ask.Pinned = true
+	var untested *repo.UntestedError
+	if _, err := p.Request(t.Context(), ask); !errors.As(err, &untested) || !slices.Equal(untested.Files, []string{"pkg/a/z.go"}) {
+		t.Errorf("a change that the job would not see: %v", err)
+	}
+	if _, err := p.Request(t.Context(), p.ask("test")); err != nil {
+		t.Errorf("a run that is not pinned: %v", err)
+	}
+}
+
 // Masking can make a check pass: two secrets that differ are equal once
 // masked. The result carries how many values were masked.
 func TestFalsePass(t *testing.T) {
@@ -567,7 +609,10 @@ func TestGoTool(t *testing.T) {
 }
 
 func TestDigestDir(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // as goTool does; on macOS it is under a link
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := func(s string) string { return filepath.Join(dir, s) }
 	if err := errors.Join(os.Mkdir(at("d"), 0o755), os.WriteFile(at("d/f"), []byte("x"), 0o644), os.Symlink("f", at("d/l"))); err != nil {
 		t.Fatal(err)

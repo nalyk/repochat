@@ -205,7 +205,7 @@ Cu `repochat --write --exec`, ChatGPT poate cere să ruleze comenzi pe care le-a
 argv    = ["go", "test", "-count=1", "{packages}"]   # o listă; nu există shell
 network = "none"                       # sau "job-local": un loopback propriu. Rețea reală nu există
 timeout = "10m"                        # cel mult 30m
-pinned  = ["*_test.go"]                # fișierele tale de verificare, pentru rulările fixate; go.mod și go.work li se adaugă mereu
+pinned  = ["*_test.go"]                # fișierele tale de verificare, pentru rulările fixate; go.mod, go.work și vendor li se adaugă mereu
 merge   = "required"                   # finish_session cere atunci o rulare fixată trecută (implicit "optional")
 
 [task.test.args.packages]
@@ -227,7 +227,7 @@ repochat doctor            # rulează un program inofensiv în sandbox și spune
 
 **Ce primește o rulare:** o copie a fișierelor din checkpoint așa cum le vede ChatGPT, deci fără fișierele reținute și cu valorile care par secrete mascate; instalarea Go, doar pentru citire; fără rețea, fără credențiale, fără alte fișiere ale tale. Tot ce scrie se șterge. Ce afișează, mascat ca fișierele, ajunge la ChatGPT.
 
-**Ce înseamnă un rezultat.** „command completed, exit 0” înseamnă doar atât, pentru că sesiunea își poate modifica propriile teste. O rulare fixată pune fișierele tale, din commitul de la care a pornit sesiunea, în locul celor din sesiune și spune „pinned checks passed”. Fișierele `go.mod` și `go.work` sunt mereu printre ele, așa că o sesiune nu poate scoate un pachet din `./...`; una care are nevoie de o dependență nouă pică rularea fixată până când îmbini tu schimbarea aceea.
+**Ce înseamnă un rezultat.** „command completed, exit 0” înseamnă doar atât, pentru că sesiunea își poate modifica propriile teste. O rulare fixată pune fișierele tale, din commitul de la care a pornit sesiunea, în locul celor din sesiune și spune „pinned checks passed”. `go.mod`, `go.work` și `vendor` sunt mereu printre ele, așa că o sesiune nu poate scoate un pachet din `./...` și nu poate schimba o aserțiune din `vendor`. Una care are nevoie de o dependență nouă pică deci rularea fixată; adaug-o tu și pornește o sesiune nouă. O rulare fixată e refuzată când un fișier schimbat de sesiune nu poate intra în copie, pentru că rezultatul nu ar spune nimic despre el. Fixează și propriile fișiere ajutătoare de test, dacă testele se bazează pe ele.
 
 **Limite**
 

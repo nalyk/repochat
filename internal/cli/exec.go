@@ -96,8 +96,8 @@ func execOptions(ctx context.Context, s *session, ss *repo.Sessions, report func
 	}
 	if resume {
 		if err := v.Resume(ctx); err != nil {
-			v.Close()
-			return nil, nil, err
+			// Editing does not depend on it, and every job says so itself.
+			report(sessionNote{Note: "the tasks asked for earlier in this session could not be read, so none of them starts: " + err.Error()})
 		}
 	}
 	return []tools.Option{tools.WithJobs(v)}, v.Close, nil
@@ -487,13 +487,15 @@ func sayChecks(ctx context.Context, c *console, ss *repo.Sessions, info *repo.Se
 		return // a repository without tasks, or one that asks for none
 	}
 	store, err := openJobs()
-	if err != nil {
-		c.warn("which checks ran could not be read: %v", err)
-		return
+	var list []*jobs.Job
+	if err == nil {
+		list, err = store.Of(info.SessionID)
 	}
-	list, err := store.Of(info.SessionID)
 	if err != nil {
 		c.warn("which checks ran could not be read: %v", err)
+		if gateErr != nil || gate.Requires() {
+			c.warn("the owner's tasks file may require checks that did not pass on this checkpoint")
+		}
 		return
 	}
 	if asked {

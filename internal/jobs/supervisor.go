@@ -109,13 +109,10 @@ func (v *Supervisor) Resume(ctx context.Context) error {
 		return err
 	}
 	list, err := v.Store.Of(info.SessionID)
-	if err != nil {
-		return err
-	}
 	for _, j := range list {
 		v.Attend(j)
 	}
-	return nil
+	return err
 }
 
 func pause(ctx context.Context, d time.Duration) {

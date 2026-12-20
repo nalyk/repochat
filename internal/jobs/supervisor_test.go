@@ -242,6 +242,20 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// A damaged job is an error, and no reason to forget the others or to panic.
+func TestResumeDamaged(t *testing.T) {
+	need(t)
+	p := newProject(t, nil)
+	j := p.approved(p.ask("quick"))
+	at := filepath.Join(p.state, "jobs", j.Session, j.ID, "request")
+	if err := errors.Join(os.Chmod(at, 0o600), os.Truncate(at, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.supervisor(nil).Resume(t.Context()); err == nil {
+		t.Error("a damaged job was not noticed")
+	}
+}
+
 func TestPrune(t *testing.T) {
 	s, dir := openTest(t)
 	waiting(t, s, "op")
