@@ -27,7 +27,7 @@ jobs:
         with:
           go-version: stable
       - name: Checks
-        run: make check
+        run: scripts/with-delegated-cgroup.sh make check
       - name: Fuzz the input validators (short)
         run: make fuzz
 
