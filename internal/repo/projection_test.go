@@ -1,0 +1,389 @@
+package repo
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Not real credentials; written in two parts so that no scanner takes this
+// file for a leak.
+var (
+	fakeToken  = "ghp_" + strings.Repeat("a1B2", 9)
+	otherToken = "ghp_" + strings.Repeat("c3D4", 9)
+	fakeKey    = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAabcdefghijklmnopqrstuvwxyz0123456789\nq83vEjRWeJA=\n-----END RSA " + "PRIVATE KEY-----"
+)
+
+// readerLines are the lines of content as every reader shares them, before
+// they are made safe for display; masks holds how many masks each carries.
+func readerLines(t testing.TB, red *Redactor, content []byte) (lines []string, changed []bool) {
+	t.Helper()
+	br, kind := prepareText(bufio.NewReaderSize(bytes.NewReader(content), 64<<10), int64(len(content)))
+	if kind == textBinary || kind == textUTF16TooLarge {
+		t.Fatalf("the reader shows no lines of this file")
+	}
+	masked := &lineSource{br: br, st: red.NewState()}
+	br2, _ := prepareText(bufio.NewReaderSize(bytes.NewReader(content), 64<<10), int64(len(content)))
+	plain := &lineSource{br: br2, st: NewRedactor(false).NewState()}
+	for {
+		ml, n, err := masked.next(bg)
+		was, _, _ := plain.next(bg)
+		if n > 0 {
+			lines = append(lines, ml.text)
+			changed = append(changed, ml.text != was.text)
+		}
+		if errors.Is(err, io.EOF) {
+			return lines, changed
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// checkProjected holds the projection of content against the shared reader:
+// the same lines, and outside the masked ones the same bytes.
+func checkProjected(t testing.TB, r *Repo, content []byte) string {
+	t.Helper()
+	out, masked, omit, err := r.projectText(bg, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omit != "" {
+		return omit
+	}
+	want, changed := readerLines(t, r.red, content)
+	got, _ := readerLines(t, NewRedactor(false), out)
+	if !slices.Equal(got, want) {
+		t.Fatalf("the projection of %q has the lines\n%q\nthe reader shows\n%q", content, got, want)
+	}
+	if (masked > 0) != slices.Contains(changed, true) && !bytes.Contains(content, []byte("[REDACTED:")) {
+		t.Errorf("%d values counted as masked in %q", masked, content)
+	}
+	text, was := string(out), string(content)
+	if hasUTF16BOM(content) {
+		if !bytes.Equal(out[:2], content[:2]) {
+			t.Fatalf("the byte order mark changed: %x", out[:2])
+		}
+		text, was = decodeUTF16(out), decodeUTF16(content)
+	}
+	a, b := strings.SplitAfter(was, "\n"), strings.SplitAfter(text, "\n")
+	if len(a) != len(b) {
+		t.Fatalf("%d lines became %d", len(a), len(b))
+	}
+	ending := func(s string) string { return s[len(strings.TrimSuffix(strings.TrimSuffix(s, "\n"), "\r")):] }
+	for i := range a {
+		if a[i] != b[i] && (i >= len(changed) || !changed[i]) {
+			t.Fatalf("line %d changed without a mask: %q became %q", i+1, a[i], b[i])
+		}
+		if ending(a[i]) != ending(b[i]) {
+			t.Fatalf("line %d ended in %q and ends in %q", i+1, ending(a[i]), ending(b[i]))
+		}
+	}
+	return ""
+}
+
+func utf16Of(s string, little bool) string { return string(encodeUTF16([]byte(s), little)) }
+
+func TestProjectionEqualsTheReader(t *testing.T) {
+	r := open(t, newDir(t), Options{})
+	long := strings.Repeat("x", maxLineBytes)
+	for name, c := range map[string]struct{ content, omit string }{
+		"empty":                     {"", ""},
+		"plain":                     {"a\nb\n", ""},
+		"no final newline":          {"a\nb", ""},
+		"blank lines":               {"\n\n\na\n\n", ""},
+		"CRLF and LF":               {"a\r\nb\nc\r\n\r\n", ""},
+		"lone CR":                   {"a\rb\r\r\n", ""},
+		"UTF-8 BOM":                 {"\uFEFFa " + fakeToken + "\n", ""},
+		"controls":                  {"\x1b[31m \u202e \U000E0041\n", ""},
+		"token":                     {"t := \"" + fakeToken + "\" // " + otherToken + "\r\nnext\n", ""},
+		"key":                       {"a\r\n" + strings.ReplaceAll(fakeKey, "\n", "\r\n") + "\r\nb\r\n", ""},
+		"key, never closed":         {strings.Split(fakeKey, "-----END")[0], ""},
+		"key in a conflict":         {strings.Replace(fakeKey, "\nq83", "\n=======\nq83", 1) + "\n", ""},
+		"a placeholder in the text": {"x = \"[REDACTED:github-token]\"\n", ""},
+		"longest line":              {long[:maxLineBytes-1] + "\nb\n", ""},
+		"LFS pointer":               {"version https://git-lfs.github.com/spec/v1\noid sha256:ab\nsize 3\n", ""},
+		"UTF-16 LE":                 {utf16Of("a\r\nb \U0001F600\r\n", true), ""},
+		"UTF-16 BE with a token":    {utf16Of("a\r\nt="+fakeToken+"\r\né\n", false), ""},
+		"UTF-16, odd length":        {utf16Of("ab", true) + "x", OmitUTF16},
+		"UTF-16, half a pair":       {"\xff\xfe\x3d\xd8a\x00", OmitUTF16},
+		"too long a line":           {"a\n" + long + "x\n", OmitLongLine},
+		"NUL at the start":          {"a\x00b\n", OmitBinary},
+		"NUL far behind":            {strings.Repeat("a\n", 8000) + "\x00", OmitBinary},
+		"Latin-1":                   {"caf\xe9\n", OmitBinary},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := checkProjected(t, r, []byte(c.content)); got != c.omit {
+				t.Errorf("left out: %q, want %q", got, c.omit)
+			}
+		})
+	}
+	// Two values that differ are equal once masked: a check may pass for that
+	// reason alone, which is why the count is reported.
+	one, n, _, _ := r.projectText(bg, []byte(fakeToken))
+	two, m, _, _ := r.projectText(bg, []byte(otherToken))
+	if !bytes.Equal(one, two) || n != 1 || m != 1 {
+		t.Errorf("%q (%d), %q (%d)", one, n, two, m)
+	}
+	plain := open(t, newDir(t), Options{NoRedact: true})
+	if out, n, _, _ := plain.projectText(bg, []byte(fakeToken)); string(out) != fakeToken || n != 0 {
+		t.Errorf("masked although masking is off: %q", out)
+	}
+}
+
+// The same over everything in this repository, whose tests are full of
+// strings that look like secrets.
+func TestProjectionOfThisRepositoryEqualsTheReader(t *testing.T) {
+	r := open(t, newDir(t), Options{})
+	checked := 0
+	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "dist") {
+			return filepath.SkipDir
+		}
+		if fi, err := d.Info(); err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && checkProjected(t, r, b) == "" {
+			checked++
+		}
+		return err
+	})
+	if err != nil || checked < 100 {
+		t.Errorf("%d files checked, %v", checked, err)
+	}
+}
+
+func FuzzProjection(f *testing.F) {
+	f.Add("a\r\n" + fakeToken + "\r\n" + fakeKey + "\n")
+	f.Add(utf16Of("x="+fakeToken+"\n", true))
+	f.Add("-----BEGIN PRIVATE KEY-----\n=======\nabc=\n+-----END PRIVATE KEY-----\r\r\n")
+	f.Add("https://u:" + "hunter22@example.com/\n")
+	r := &Repo{red: NewRedactor(true)}
+	f.Fuzz(func(t *testing.T, s string) { checkProjected(t, r, []byte(s)) })
+}
+
+// tree lists a directory: the content of files, the target of links.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		switch {
+		case d.IsDir():
+			if list, err := os.ReadDir(p); err != nil || len(list) > 0 {
+				return err
+			}
+			out[rel] = "empty directory"
+		case d.Type() == fs.ModeSymlink:
+			to, err := os.Readlink(p)
+			out[rel] = "link to " + to
+			return err
+		default:
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			out[rel] = mustRead(t, p)
+			if fi.Mode().Perm()&0o100 != 0 {
+				out[rel] += " (executable)"
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestProject(t *testing.T) {
+	f := newSessionFixture(t, map[string]string{
+		"main.go": "package main\n", "pkg/conf.txt": "t=" + fakeToken + "\r\n", ".env": "CANARY\n",
+		"private/a.txt": "CANARY\n", "denied.txt": "CANARY\n", ".repochatignore": "private/\n",
+		"img.bin": "\x00\x01", "run.sh": "#!/bin/sh\n",
+	})
+	if err := os.Chmod(filepath.Join(f.dir, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, to := range map[string]string{
+		"ln-file": "main.go", "ln-dir": "pkg", "pkg/ln-up": "../main.go", "ln-ln": "ln-file", "ln-sub": "vendored",
+		"ln-abs": "/etc/passwd", "ln-out": "../../etc/passwd", "ln-env": ".env", "ln-none": "nowhere", "ln-bin": "img.bin",
+		"ln-round": "ln-round", "ln-git": ".git/config", "ln-private": "private",
+	} {
+		if err := os.Symlink(to, filepath.Join(f.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(t, f.dir, "links")
+	gitCmd(t, f.dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",vendored")
+	gitCmd(t, f.dir, "commit", "-q", "-m", "submodule")
+	write(t, f.dir, "main.go", "not committed\n")
+
+	s, info := f.start(t, Options{Deny: []string{"denied.txt"}})
+	ws, err := s.Serve(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := wsState(t, ws.Root)
+	dst := t.TempDir()
+	p, err := s.Project(bg, info.Head, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"main.go": "package main\n", "pkg/conf.txt": "t=[REDACTED:github-token]\r\n", ".repochatignore": "private/\n",
+		"run.sh": "#!/bin/sh\n (executable)", "vendored": "empty directory",
+		"ln-file": "link to main.go", "ln-dir": "link to pkg", "pkg/ln-up": "link to ../main.go", "ln-ln": "link to ln-file", "ln-sub": "link to vendored",
+	}
+	if got := tree(t, dst); !maps.Equal(got, want) {
+		t.Errorf("the copy holds\n%q\nwant\n%q", got, want)
+	}
+	// The three withheld files; the binary; eight links, the round one among them.
+	if want := map[string]int{OmitWithheld: 3, OmitBinary: 1, OmitLink: 8}; !maps.Equal(p.Omitted, want) {
+		t.Errorf("left out %v, want %v", p.Omitted, want)
+	}
+	if p.Checkpoint != info.Head || p.Masked != 1 || p.MaskedFiles != 1 || len(p.Files) != len(want) {
+		t.Errorf("%+v", p)
+	}
+	for _, e := range p.Files {
+		if _, ok := want[e.Path]; !ok {
+			t.Errorf("the manifest lists %s", e.Path)
+		}
+	}
+	if got := wsState(t, ws.Root); got != before {
+		t.Errorf("the workspace changed:\n%s\nwas\n%s", got, before)
+	}
+
+	// The same again gives the same digest, whatever changed around it.
+	again, err := s.Project(bg, info.Head, t.TempDir())
+	if err != nil || again.Digest != p.Digest {
+		t.Errorf("a second copy: %v, %v; the first was %s", again, err, p.Digest)
+	}
+	// A directory with something in it is left alone.
+	if _, err := s.Project(bg, info.Head, dst); err == nil || !maps.Equal(tree(t, dst), want) {
+		t.Errorf("wrote into a directory that was not empty: %v", err)
+	}
+	for _, bad := range []string{"", "HEAD", info.Head[:12], strings.Repeat("0", 40), gitCmd(t, f.dir, "rev-parse", "HEAD~1")} {
+		empty := t.TempDir()
+		if _, err := s.Project(bg, bad, empty); err == nil || len(tree(t, empty)) != 0 {
+			t.Errorf("checkpoint %q: %v", bad, err)
+		}
+	}
+}
+
+// What the owner withholds while the session is open is gone from the next
+// copy, and the digest tells.
+func TestProjectionDigest(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n"}, nil)
+	seen := map[string]string{}
+	project := func(what string) *Projection {
+		t.Helper()
+		p, err := c.s.Project(bg, c.head(t), t.TempDir())
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if was := seen[p.Digest]; was != "" {
+			t.Errorf("%s has the digest of %s", what, was)
+		}
+		seen[p.Digest] = what
+		return p
+	}
+	project("the start")
+	old := c.head(t)
+	c.replaceLine(t, "a.txt", 1, "A")
+	project("an edited file")
+	if _, err := c.s.Project(bg, old, t.TempDir()); err == nil || !strings.Contains(err.Error(), "the session moved") {
+		t.Errorf("an earlier checkpoint: %v", err)
+	}
+	write(t, c.f.dir, ".repochatignore", "b.txt\n")
+	if p := project("a file withheld"); len(p.Files) != 1 || p.Omitted[OmitWithheld] != 1 {
+		t.Errorf("%+v", p)
+	}
+	c.f.owner.red, c.ws.red = NewRedactor(false), NewRedactor(false)
+	project("no masking")
+}
+
+// A copy that fails half-way leaves nothing.
+func TestProjectionFailsWhole(t *testing.T) {
+	f := newSessionFixture(t, map[string]string{"a.txt": "a\n", "z.txt": "the object that goes missing\n"})
+	s, info := f.start(t, Options{})
+	oid := gitCmd(t, f.dir, "rev-parse", "HEAD:z.txt")
+	if err := os.Remove(filepath.Join(f.dir, ".git", "objects", oid[:2], oid[2:])); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if p, err := s.Project(bg, info.Head, dst); err == nil || p != nil {
+		t.Errorf("a missing file was not noticed: %+v", p)
+	}
+	if left := tree(t, dst); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+// A link is followed as the kernel follows it: ".." after a link to a
+// directory leaves that directory, not the link's own.
+func TestProjectionLinksStayInside(t *testing.T) {
+	f := newSessionFixture(t, map[string]string{
+		"top/anchor.txt": "a\n", "victim": "inside\n", "deep/er/x.txt": "x\n", "n/victim": "n\n",
+	})
+	links := map[string]struct {
+		to   string
+		kept bool
+	}{
+		"deep/a":   {"../top", true},
+		"leak":     {"deep/a/../../victim", false}, // the host's ../victim
+		"root-out": {"deep/a/../..", false},
+		"back-in":  {"deep/a/../victim", true},
+		"b":        {"deep/er", true},
+		"via-b":    {"b/../a/anchor.txt", true}, // deep/a/anchor.txt: lexically ./a, which is not there
+		"lexical":  {"b/../victim", false},      // lexically ./victim; really deep/victim, which is not there
+		"up":       {"n/../../x", false},
+		"chain":    {"leak", false},
+		"c1":       {"c2/x", false},
+		"c2":       {"c1/x", false},
+	}
+	for name, l := range links {
+		if err := os.Symlink(l.to, filepath.Join(f.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(t, f.dir, "links")
+	s, info := f.start(t, Options{})
+	outside, err := filepath.EvalSymlinks(t.TempDir()) // on macOS it is under a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(outside, "copy")
+	if err := errors.Join(os.Mkdir(dst, 0o755), os.WriteFile(filepath.Join(outside, "victim"), []byte("CANARY"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Project(bg, info.Head, dst); err != nil {
+		t.Fatal(err)
+	}
+	for name, l := range links {
+		at := filepath.Join(dst, name)
+		if _, err := os.Lstat(at); (err == nil) != l.kept {
+			t.Errorf("%s -> %s: kept is %v, want %v", name, l.to, err == nil, l.kept)
+		} else if l.kept {
+			if real, err := filepath.EvalSymlinks(at); err != nil || !strings.HasPrefix(real, dst+"/") {
+				t.Errorf("%s leads to %s, %v", name, real, err)
+			}
+		}
+	}
+}

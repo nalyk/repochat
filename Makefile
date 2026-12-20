@@ -43,6 +43,7 @@ fuzz: ## short fuzzing pass over the input validators
 	go test -run '^$$' -fuzz '^FuzzGlob$$' -fuzztime 20s ./internal/repo/
 	go test -run '^$$' -fuzz '^FuzzRevision$$' -fuzztime 20s ./internal/repo/
 	go test -run '^$$' -fuzz '^FuzzParseChanges$$' -fuzztime 20s ./internal/repo/
+	go test -run '^$$' -fuzz '^FuzzProjection$$' -fuzztime 20s ./internal/repo/
 	go test -run '^$$' -fuzz '^FuzzParseTasks$$' -fuzztime 20s ./internal/jobs/
 	go test -run '^$$' -fuzz '^FuzzDecodeAction$$' -fuzztime 20s ./internal/jobs/
 
