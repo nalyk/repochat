@@ -490,7 +490,7 @@ func dirsOf(p string) []string {
 func (r *Repo) checkPaths(ctx context.Context, w *changeWork, snap *Snapshot, op *opener) error {
 	for _, p := range w.paths {
 		if protectedPath(p) {
-			return refusal(p, "is a protected path (git's own files, continuous-integration definitions, hook directories, .gitmodules, .gitattributes, .repochatignore); the owner has to change it by hand")
+			return refusal(p, "is a protected path (git's own files, continuous-integration definitions, hook directories, .repochat, .gitmodules, .gitattributes, .repochatignore); the owner has to change it by hand")
 		}
 	}
 	if err := snap.Policy.Prime(ctx, w.paths); err != nil {

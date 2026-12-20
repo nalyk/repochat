@@ -417,7 +417,7 @@ func TestProtectedPathsAreRefused(t *testing.T) {
 		".git/config", ".GIT/hooks/pre-commit", ".github/workflows/ci.yml", ".GitHub/Workflows/x.yml",
 		".gitlab-ci.yml", ".gitlab/ci/x.yml", ".circleci/config.yml", ".buildkite/p.yml", ".woodpecker/x.yml",
 		".woodpecker.yml", ".drone.yml", ".travis.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml",
-		"Jenkinsfile", ".husky/pre-commit", ".githooks/pre-push", ".gitmodules", "sub/.gitmodules",
+		"Jenkinsfile", ".repochat/tasks.toml", ".husky/pre-commit", ".githooks/pre-push", ".gitmodules", "sub/.gitmodules",
 		".gitattributes", "sub/.gitattributes", ".repochatignore", "sub/.repochatignore",
 	}
 	for _, p := range paths {
