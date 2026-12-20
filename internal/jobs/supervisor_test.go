@@ -148,7 +148,10 @@ func TestReceiptsAndGate(t *testing.T) {
 	refused("a session run")
 	ask = p.ask("test")
 	ask.Pinned, ask.Args = true, map[string][]string{"packages": {"./other"}}
-	p.run(ask, Completed)
+	j, _ = p.run(ask, Completed)
+	if j.Action.Merge != MergeOptional || strings.Contains(Checks([]*Job{j}, p.info.Head), "Required") {
+		t.Errorf("a run with other arguments is told as the required one: %s", j.Action.Merge)
+	}
 	refused("a pinned run of something else")
 	ask.Operation, ask.Args = "lost", nil
 	lost := p.approved(ask)
@@ -191,8 +194,50 @@ func TestReceiptsAndGate(t *testing.T) {
 	}
 	p.edit(map[string]string{"limit.go": limitGo + "\n// edited\n"})
 	refused("a run on an earlier checkpoint")
-	if s := Checks(jobs, p.info.Head); strings.Count(s, "none on record for this checkpoint") != 2 {
+	if s := Checks(jobs, p.info.Head); s != "Checks: none on record for this checkpoint.\n" {
 		t.Errorf("%s", s)
+	}
+}
+
+// Every required task has its own receipt, the one that satisfies it, and other
+// runs do not hide it.
+func TestChecksNameEachRequiredRun(t *testing.T) {
+	var jobs []*Job
+	add := func(id, task, checkpoint, evidence, merge string, s State) {
+		j := &Job{ID: id, State: s, Action: &Action{Task: task, Checkpoint: checkpoint, Evidence: evidence, Merge: merge}}
+		if s != Lost {
+			j.Result = &Result{State: s, Started: true, Exited: true}
+		}
+		jobs = append(jobs, j)
+	}
+	add("lint-old", "lint", "c1", EvidencePinned, MergeRequired, Completed)
+	add("unit-ok", "unit", "c2", EvidencePinned, MergeRequired, Completed)
+	add("lint-ok", "lint", "c2", EvidencePinned, MergeRequired, Completed)
+	add("lint-own", "lint", "c2", EvidenceSession, MergeOptional, Completed)
+	add("unit-part", "unit", "c2", EvidencePinned, MergeOptional, Completed)
+	add("unit-later", "unit", "c2", EvidencePinned, MergeRequired, Failed)
+	add("e2e-lost", "e2e", "c2", EvidencePinned, MergeRequired, Lost)
+	for _, required := range [][]string{nil, {"e2e", "lint", "unit"}} {
+		got := Checks(jobs, "c2", required...)
+		at := 0
+		for _, want := range []string{
+			"Required check e2e: NOT satisfied", "Job e2e-lost,",
+			"Required check lint, satisfied", "Job lint-ok,",
+			"Required check unit, satisfied", "Job unit-ok,",
+			"Other runs", "Job lint-own,", "Job unit-part,", "Job unit-later,",
+		} {
+			i := strings.Index(got[at:], want)
+			if i < 0 {
+				t.Fatalf("no %q where it belongs in\n%s", want, got)
+			}
+			at += i
+		}
+		if strings.Count(got, "Job ") != 6 {
+			t.Errorf("a run is told twice, or one of another checkpoint is told:\n%s", got)
+		}
+	}
+	if got := Checks(jobs, "c3", "unit"); got != "Required check unit: none on record for this checkpoint.\n" {
+		t.Error(got)
 	}
 }
 

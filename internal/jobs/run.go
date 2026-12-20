@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -149,6 +150,12 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 		}
 		o.Pinned, o.Guarded, evidence = task.Pinned, toolGuards[argv[0]], EvidencePinned
 	}
+	merge := MergeOptional
+	if usual, err := task.Command(nil); err != nil {
+		return nil, nil, err
+	} else if task.Required && ask.Pinned && slices.Equal(argv, usual) {
+		merge = MergeRequired
+	}
 	p, err := r.Sessions.Project(ctx, o, work)
 	if err != nil {
 		return nil, nil, err
@@ -173,7 +180,7 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 			"HOME=" + sandbox.HomeDir, "LANG=C.UTF-8", "PATH=" + filepath.Dir(t.program), "TMPDIR=/tmp", "TZ=UTC",
 		}, t.env...),
 		Network: task.Network, Limits: limits(task.Timeout), Runner: runner, Toolchain: t.dirs,
-		Evidence: evidence, Pinned: p.PinnedDigest,
+		Evidence: evidence, Pinned: p.PinnedDigest, Merge: merge,
 	}
 	s, err := a.spec(work)
 	if err != nil {

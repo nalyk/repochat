@@ -25,6 +25,11 @@ argv   = ["go", "test", "{packages}"]
 pinned = ["*_test.go", "/go.mod"]
 merge  = "required"
 
+[task.again]
+argv   = ["go", "test", "-run=Limit", "./..."]
+pinned = ["*_test.go", "/go.mod"]
+merge  = "required"
+
 [task.test.args.packages]
 type    = "go-packages"
 default = "./..."
@@ -112,7 +117,7 @@ func TestExecTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, m, err := f.call(t, "list_tasks", map[string]any{"session_id": id})
-	if err != nil || m["tasks"] != 3.0 || m["runnable"] != 3.0 || !strings.Contains(text, "finish_session requires") {
+	if err != nil || m["tasks"] != 4.0 || m["runnable"] != 4.0 || !strings.Contains(text, "finish_session requires") {
 		t.Fatalf("%s, %v", text, err)
 	}
 	for why, a := range map[string]map[string]any{
@@ -225,9 +230,23 @@ func TestExecTools(t *testing.T) {
 	if text, m, err = do(run("op-00006", "test", map[string]any{"pinned": true})); err != nil || m["state"] != "completed" {
 		t.Fatalf("%v\n%s", err, text)
 	}
+	qualifying := []string{m["job_id"].(string)}
+	if _, err := finish(); err == nil || !strings.Contains(err.Error(), `the task "again"`) || strings.Contains(err.Error(), `the task "test"`) {
+		t.Fatalf("finish with one of two required checks: %v", err)
+	}
+	approve(true)
+	if text, m, err = do(run("op-00007", "again", map[string]any{"pinned": true})); err != nil || m["state"] != "completed" {
+		t.Fatalf("%v\n%s", err, text)
+	}
+	qualifying = append(qualifying, m["job_id"].(string))
 	// The same call again tells the same, with the session gone.
 	for range 2 {
 		text, err = finish()
+		for i, name := range []string{"test", "again"} {
+			if !strings.Contains(text, "Required check "+name+", satisfied on this checkpoint by:\n  Job "+qualifying[i]+",") {
+				t.Errorf("no receipt of %s for %s in\n%s", qualifying[i], name, text)
+			}
+		}
 		if err != nil || !strings.Contains(text, "pinned checks passed") || !strings.Contains(text, "command completed, exit 0") {
 			t.Errorf("%v\n%s", err, text)
 		}
