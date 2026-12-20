@@ -206,6 +206,9 @@ func (s *Sessions) ApplyCall(ctx context.Context, call Call, planID string, chan
 	if rec == nil {
 		return nil, ErrNoSession
 	}
+	if err := checkSession(rec, call.Session); err != nil {
+		return nil, err
+	}
 	s.freshPolicy()
 	head, chain, err := s.chain(ctx, rec)
 	if err != nil {
