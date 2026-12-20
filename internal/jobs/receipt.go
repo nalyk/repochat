@@ -112,25 +112,59 @@ func some(files []string) string {
 	return b.String()
 }
 
-// Checks tells which jobs ran on a checkpoint: the latest of each kind of
-// evidence.
-func Checks(jobs []*Job, checkpoint string) string {
-	var b strings.Builder
-	for _, kind := range []string{EvidencePinned, EvidenceSession} {
-		var last *Job
-		for _, j := range jobs {
-			if j.Action.Checkpoint == checkpoint && j.Action.Evidence == kind && (j.Result != nil || j.State == Lost || j.State == Unconfirmed) {
-				last = j
-			}
-		}
-		if last == nil {
-			fmt.Fprintf(&b, "Checks with %s evidence: none on record for this checkpoint.\n", kind)
+// Checks tells what ran on a checkpoint: one receipt for each required task,
+// the run that satisfies it if there is one, and apart from them the latest of
+// the other runs. required names the tasks that a merge needs, where that is
+// known; those that a job was recorded for are known from the jobs.
+func Checks(jobs []*Job, checkpoint string, required ...string) string {
+	type kind struct{ task, evidence, merge string }
+	need, last := map[string]*Job{}, map[kind]*Job{}
+	for _, name := range required {
+		need[name] = nil
+	}
+	for _, j := range jobs {
+		a := j.Action
+		if a.Checkpoint != checkpoint || j.Result == nil && j.State != Lost && j.State != Unconfirmed {
 			continue
 		}
-		fmt.Fprintf(&b, "Checks with %s evidence, the latest on this checkpoint:\n", kind)
-		for _, l := range strings.Split(strings.TrimSpace(last.Receipt()), "\n") {
+		last[kind{a.Task, a.Evidence, a.Merge}] = j
+		if a.Merge == MergeRequired {
+			if best := need[a.Task]; best == nil || best.State != Completed || j.State == Completed {
+				need[a.Task] = j
+			}
+		}
+	}
+	var b strings.Builder
+	receipt := func(j *Job) {
+		for _, l := range strings.Split(strings.TrimSpace(j.Receipt()), "\n") {
 			fmt.Fprintf(&b, "  %s\n", l)
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(need)) {
+		switch j := need[name]; {
+		case j == nil:
+			fmt.Fprintf(&b, "Required check %s: none on record for this checkpoint.\n", name)
+		case j.State == Completed:
+			fmt.Fprintf(&b, "Required check %s, satisfied on this checkpoint by:\n", name)
+			receipt(j)
+		default:
+			fmt.Fprintf(&b, "Required check %s: NOT satisfied on this checkpoint. The latest attempt:\n", name)
+			receipt(j)
+		}
+	}
+	others := 0
+	for _, j := range jobs {
+		a := j.Action
+		if last[kind{a.Task, a.Evidence, a.Merge}] != j || need[a.Task] == j {
+			continue
+		}
+		if others++; others == 1 {
+			b.WriteString("Other runs on this checkpoint, the latest of each task and kind of evidence:\n")
+		}
+		receipt(j)
+	}
+	if b.Len() == 0 {
+		return "Checks: none on record for this checkpoint.\n"
 	}
 	return b.String()
 }
@@ -165,11 +199,17 @@ func (r *Runner) Gate(ctx context.Context, session string) (*Gate, error) {
 	return g, nil
 }
 
-// Requires reports whether a merge needs anything at all.
-func (g *Gate) Requires() bool { return len(g.required) > 0 }
+// Requires names the tasks whose pinned runs a merge needs.
+func (g *Gate) Requires() (names []string) {
+	for _, t := range g.required {
+		names = append(names, t.Name)
+	}
+	return names
+}
 
 // Check refuses a merge of this commit unless every required task has a
 // completed pinned run on it, with the default arguments. Nothing else counts.
+// The error names every task that misses one.
 func (g *Gate) Check(store *Store, session, checkpoint string) error {
 	if session != g.session {
 		return errors.New("another session was opened meanwhile")
@@ -178,6 +218,7 @@ func (g *Gate) Check(store *Store, session, checkpoint string) error {
 	if err != nil {
 		return err
 	}
+	var missing []error
 	for _, t := range g.required {
 		argv, err := t.Command(nil)
 		if err != nil {
@@ -185,11 +226,11 @@ func (g *Gate) Check(store *Store, session, checkpoint string) error {
 		}
 		if !slices.ContainsFunc(jobs, func(j *Job) bool {
 			a := j.Action
-			return j.State == Completed && a.Evidence == EvidencePinned && a.Checkpoint == checkpoint &&
+			return j.State == Completed && a.Evidence == EvidencePinned && a.Merge == MergeRequired && a.Checkpoint == checkpoint &&
 				a.Task == t.Name && a.TaskDigest == t.Digest() && slices.Equal(a.Argv[1:], argv[1:])
 		}) {
-			return fmt.Errorf("the owner requires the pinned checks of the task %q, and they have not passed on checkpoint %s. Run it with run_task, pinned=true and no args", t.Name, checkpoint)
+			missing = append(missing, fmt.Errorf("the owner requires the pinned checks of the task %q, and they have not passed on checkpoint %s. Run it with run_task, pinned=true and no args", t.Name, checkpoint))
 		}
 	}
-	return nil
+	return errors.Join(missing...)
 }

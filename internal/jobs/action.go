@@ -24,12 +24,20 @@ type Action struct {
 	Toolchain         []string // for each read-only directory: path here, path in the job, version, digest
 	Evidence          string   // EvidenceSession or EvidencePinned
 	Pinned            string   // digest of the pinned files, "" for EvidenceSession
+	Merge             string   // MergeRequired or MergeOptional
 }
 
 // What a run is evidence of.
 const (
 	EvidenceSession = "session" // the session's own tests and build files
 	EvidencePinned  = "pinned"  // the owner's, laid over them
+)
+
+// What a run is to a merge. It is in the record because a finish that is
+// repeated has no session to read the tasks from.
+const (
+	MergeRequired = "required" // the pinned run that the owner's tasks file asks for
+	MergeOptional = "optional" // any other
 )
 
 const actionVersion = "repochat-action-v1"
@@ -144,6 +152,12 @@ func (a *Action) complete() error {
 	}
 	if a.Evidence != EvidenceSession && a.Evidence != EvidencePinned {
 		return fmt.Errorf("the action record has the evidence %q", a.Evidence)
+	}
+	if a.Merge != MergeRequired && a.Merge != MergeOptional {
+		return fmt.Errorf("the action record has the merge %q", a.Merge)
+	}
+	if a.Merge == MergeRequired && a.Evidence != EvidencePinned {
+		return errors.New("the action record has a session run as a required one")
 	}
 	if a.Evidence == EvidenceSession && a.Pinned != "" {
 		return errors.New("the action record pins files for a session run")

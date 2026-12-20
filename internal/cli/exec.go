@@ -274,6 +274,9 @@ func showJob(ctx context.Context, c *console, p *place, j *jobs.Job, full bool) 
 	} else {
 		line("checks", "the session's own: ChatGPT can have edited the tests and build files that run")
 	}
+	if a.Merge == jobs.MergeRequired {
+		line("merge", "finish_session needs this check to pass on this checkpoint")
+	}
 	line("files", "a copy of %d, with %d value(s) masked; digest %s", j.Inputs.Files, j.Inputs.Masked, clip(a.Projection, 12))
 	if a.Network == jobs.NetworkNone {
 		line("network", "none")
@@ -490,7 +493,7 @@ func sayChecks(ctx context.Context, c *console, ss *repo.Sessions, info *repo.Se
 	gate, gateErr := runner.Gate(ctx, info.SessionID)
 	_, err = os.Lstat(filepath.Join(filepath.Dir(dir), "jobs", info.SessionID))
 	asked := !errors.Is(err, fs.ErrNotExist)
-	if !asked && gateErr == nil && !gate.Requires() {
+	if !asked && gateErr == nil && len(gate.Requires()) == 0 {
 		return // a repository without tasks, or one that asks for none
 	}
 	store, err := openJobs()
@@ -500,13 +503,17 @@ func sayChecks(ctx context.Context, c *console, ss *repo.Sessions, info *repo.Se
 	}
 	if err != nil {
 		c.warn("which checks ran could not be read: %v", err)
-		if gateErr != nil || gate.Requires() {
+		if gateErr != nil || len(gate.Requires()) > 0 {
 			c.warn("the owner's tasks file may require checks that did not pass on this checkpoint")
 		}
 		return
 	}
 	if asked {
-		c.say("%s", repo.Sanitize(strings.TrimSpace(jobs.Checks(list, info.Head))))
+		var required []string
+		if gateErr == nil {
+			required = gate.Requires()
+		}
+		c.say("%s", repo.Sanitize(strings.TrimSpace(jobs.Checks(list, info.Head, required...))))
 	}
 	if gateErr == nil {
 		gateErr = gate.Check(store, info.SessionID, info.Head)
