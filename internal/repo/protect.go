@@ -25,6 +25,7 @@ var protectedRootFiles = set(
 // protectedRootTrees are directories protected with everything beneath them.
 var protectedRootTrees = []string{
 	".github/workflows", ".gitlab/ci", ".circleci", ".buildkite", ".woodpecker", ".husky", ".githooks",
+	".repochat", // what isolated execution may run
 }
 
 // protectedPath reports whether a change set must leave rel alone. Names are

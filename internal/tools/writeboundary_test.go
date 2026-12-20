@@ -75,6 +75,7 @@ func TestWriteBoundaryThroughEveryTool(t *testing.T) {
 		".github/workflows/ci.yml": "on: push\n",
 		".gitlab-ci.yml":           "job: {}\n",
 		".husky/pre-commit":        "echo CANARY-HUSKY\n",
+		".repochat/tasks.toml":     "# CANARY-TASKS\n",
 		".githooks/pre-push":       "echo CANARY-GITHOOKS\n",
 		".circleci/config.yml":     "version: 2\n",
 		"Jenkinsfile":              "pipeline {}\n",
@@ -381,6 +382,7 @@ func TestWriteBoundaryThroughEveryTool(t *testing.T) {
 		".gitmodules", ".GITMODULES", "src/.gitmodules", ".gitattributes", ".GitAttributes", "src/.gitattributes",
 		".repochatignore", ".RepochatIgnore", "src/.repochatignore", "vault/.repochatignore",
 		".github/workflows/ci.yml", ".github/workflows/new.yml", ".GITHUB/Workflows/ci.yml", ".gitlab-ci.yml", ".GITLAB-CI.YML",
+		".repochat/tasks.toml", ".repochat/new", ".RepoChat/tasks.toml",
 		".husky/pre-commit", ".Husky/new", ".githooks/pre-push", ".circleci/config.yml", "Jenkinsfile", "jenkinsfile",
 		// Withheld: built-in secret rule, committed and uncommitted .repochatignore, --deny.
 		".env", ".ENV", ".env.local", "src/.env", "vault/keys.txt", "vault/new.txt", "private/plan.txt", "private/new.txt",

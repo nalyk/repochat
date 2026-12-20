@@ -75,6 +75,10 @@ func (h *harness) grade(after time.Duration, args ...string) *Grade {
 	h.t.Helper()
 	h.now = t0.Add(after)
 	h.ok("done")
+	for line := range strings.Lines(h.ok("judge")) { // a reader who accepts everything
+		name, _, _ := strings.Cut(line, ":")
+		h.ok("judge", "-item", name, "fine")
+	}
 	h.ok(append([]string{"grade", "-run-code"}, args...)...)
 	r, err := loadRun(h.dir)
 	if err != nil {
@@ -341,7 +345,7 @@ func TestReportKeepsFailuresInTheCount(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	for _, want := range []string{
-		"| qa | qa-entry-limit | repochat | 2 of 4 | 2m0s | 0, 1, 0, 0 | 1 | 1 | 0 | not available |",
+		"| qa | qa-entry-limit | repochat | 2 of 4 | 2m0s | 0, 1, 0, 0 | 1 | 1 | 0 | none | not available |",
 		"1 run(s) without a grade",
 	} {
 		if !strings.Contains(out.String(), want) {
