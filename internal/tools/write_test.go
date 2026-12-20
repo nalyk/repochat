@@ -832,6 +832,40 @@ func TestOperationIDAndExpectedCheckpointAreValidated(t *testing.T) {
 	f.must(t, "apply_changes", map[string]any{"changes": create, "expected_checkpoint": head[:7]})
 }
 
+func TestSessionIDThroughTheTools(t *testing.T) {
+	f := newWriteFixture(t, repo.Options{}, nil)
+	text, m := f.must(t, "start_session", map[string]any{})
+	id, _ := m["session_id"].(string)
+	if len(id) != 32 || !strings.Contains(text, "session_id: "+id+"\n") {
+		t.Fatalf("start_session shows no session_id:\n%s\n%v", text, m)
+	}
+	if text, m := f.must(t, "session_status", map[string]any{}); m["session_id"] != id || !strings.Contains(text, "session_id: "+id+"\n") {
+		t.Errorf("session_status shows no session_id:\n%s\n%v", text, m)
+	}
+	head := f.head(t)
+	for name, args := range map[string]map[string]any{
+		"start_session":      {"fresh": true},
+		"apply_changes":      {"changes": changesJSON(t, map[string]string{"op": "create", "path": "x.txt", "text": "x\n"})},
+		"undo_to_checkpoint": {"checkpoint": head},
+		"update_session":     {},
+		"finish_session":     {"expected_checkpoint": head},
+		"abandon_session":    {},
+	} {
+		args["session_id"] = strings.Repeat("0", 32)
+		if _, err := f.validated(t, name, args); err == nil || !strings.Contains(err.Error(), "session_status") || strings.Contains(err.Error(), id) {
+			t.Errorf("%s for another session: %v", name, err)
+		}
+	}
+	if _, m := f.must(t, "session_status", map[string]any{}); m["session_id"] != id || m["head"] != head {
+		t.Errorf("a refused call changed the session: %v", m)
+	}
+	f.must(t, "abandon_session", map[string]any{"session_id": id, "operation_id": "abandon-by-id"})
+	// The retry is still answered, although no session is open.
+	if _, m := f.must(t, "abandon_session", map[string]any{"session_id": id, "operation_id": "abandon-by-id"}); m["replayed"] != true {
+		t.Errorf("retry: %v", m)
+	}
+}
+
 func TestFinishWithoutExpectedCheckpointExplainsWhy(t *testing.T) {
 	f := newWriteFixture(t, repo.Options{}, nil)
 	f.must(t, "start_session", map[string]any{})

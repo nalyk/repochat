@@ -76,8 +76,9 @@ func (h *harness) grade(after time.Duration, args ...string) *Grade {
 	h.now = t0.Add(after)
 	h.ok("done")
 	for line := range strings.Lines(h.ok("judge")) { // a reader who accepts everything
-		name, _, _ := strings.Cut(line, ":")
-		h.ok("judge", "-item", name, "fine")
+		if name, _, item := strings.Cut(line, ": "); item {
+			h.ok("judge", "-item", name, "fine")
+		}
 	}
 	h.ok(append([]string{"grade", "-run-code"}, args...)...)
 	r, err := loadRun(h.dir)

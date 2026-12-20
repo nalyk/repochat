@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,7 +23,7 @@ const usage = `usage: go run ./bench <command> [options]
   note    -run DIR -kind KIND [TEXT]       record one event (see -h for kinds)
   cut     -run DIR -pid PID                kill a participant once its edit is on disk
   done    -run DIR                         the participant says it is finished
-  judge   -run DIR [-item NAME [-no] WHY]    show the rubric, or record a reader's answer
+  judge   -run DIR [-item NAME [-no|-unknown] WHY]  show the rubric, or record an answer
   grade   -run DIR [-run-code] [-reject R] check the result
   report  DIR...                           compare graded runs
 
@@ -41,7 +42,7 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 	tasks := fs.String("tasks", "bench/testdata", "task `directory`")
 	dir := fs.String("run", "", "run `directory`")
 	var task, arm, kind, reject, item string
-	var no bool
+	var no, unknown bool
 	var runCode bool
 	var pid int
 	switch args[0] {
@@ -58,6 +59,7 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 	case "judge":
 		fs.StringVar(&item, "item", "", "`name` of an item of the rubric; without it the rubric is shown")
 		fs.BoolVar(&no, "no", false, "the item does not hold")
+		fs.BoolVar(&unknown, "unknown", false, "the trace does not show whether the item holds")
 	case "list", "start", "done", "report":
 	default:
 		fmt.Fprint(errw, usage)
@@ -138,12 +140,23 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 				return err
 			}
 			if item == "" {
-				for _, c := range t.Rubric {
-					fmt.Fprintf(out, "%s: %s\n", c.Name, c.Asks)
+				for _, trace := range []bool{false, true} {
+					for i, c := range t.Rubric {
+						if c.Trace != trace {
+							continue
+						}
+						if trace && !slices.ContainsFunc(t.Rubric[:i], func(c Criterion) bool { return c.Trace }) {
+							fmt.Fprintln(out, "\nFrom the trace, by the operator; do not show this to the reader:")
+						}
+						fmt.Fprintf(out, "%s: %s\n", c.Name, c.Asks)
+					}
 				}
 				return nil
 			}
-			if err := r.judge(t, item, !no, strings.Join(fs.Args(), " ")); err != nil {
+			if no && unknown {
+				return errors.New("use -no or -unknown, not both")
+			}
+			if err := r.judge(t, item, Judgement{OK: !no && !unknown, Unknown: unknown, Why: strings.Join(fs.Args(), " ")}); err != nil {
 				return err
 			}
 			return r.save()
