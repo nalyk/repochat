@@ -21,7 +21,7 @@ type Action struct {
 	Limits            []string // name=value
 	Policy            string   // the sandbox policy in full
 	Runner            string   // digest of this build of repochat
-	Toolchain         []string // path in the job, version, digest
+	Toolchain         []string // for each read-only directory: path here, path in the job, version, digest
 	Evidence          string   // EvidenceSession or EvidencePinned
 	Pinned            string   // digest of the pinned files, "" for EvidenceSession
 }

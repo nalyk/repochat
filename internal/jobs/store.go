@@ -60,9 +60,11 @@ const (
 	actionFile   = "action"   // the record's bytes
 	requestFile  = "request"  // asked for by the model
 	approvedFile = "approved" // the owner said yes
-	deniedFile   = "denied"   // the owner said no, or the session ended
+	deniedFile   = "denied"   // the owner said no, it was cancelled, or the session ended
+	cancelFile   = "cancel"   // a running job is to stop
 	spentFile    = "spent"    // a supervisor took the approval
 	runningFile  = "running"  // the program started
+	outputFile   = "output"   // what it printed, masked
 	resultFile   = "result"   // its end was seen
 	aliveFile    = "alive"    // locked while its supervisor lives
 	lockFile     = "lock"     // serializes the steps of one session
@@ -78,6 +80,16 @@ type Job struct {
 	State       State
 	Result      *Result // once its end is known
 	Action      *Action
+	Ask         Ask
+}
+
+// Ask is what the model asked for. It decides nothing: the record is built
+// from it once for the owner, and again before the start to compare.
+type Ask struct {
+	Session, Checkpoint string
+	Operation, Task     string
+	Args                map[string][]string
+	Pinned              bool // run it with the owner's pinned files
 }
 
 // Code is the short name the owner types.
@@ -89,11 +101,27 @@ type Result struct {
 	Exit   int
 	Detail string `json:",omitempty"` // a signal, or why it could not start
 	Ended  time.Time
+
+	Elapsed     time.Duration
+	Dropped     int64 // bytes of output past the limit
+	OutputMasks int   // values masked in the output
+	Inputs      Inputs
+}
+
+// Inputs say what the job's files were, apart from the checkpoint itself.
+type Inputs struct {
+	Files, Masked, MaskedFiles int
+	Omitted                    map[string]int // reason → files left out
+	// For pinned evidence: the owner's files, those among them that the
+	// session had changed or removed, and those it had added under the same
+	// patterns, which the job did not see.
+	Pinned, Replaced, LeftOut []string
 }
 
 type request struct {
-	Operation, Digest string
-	Created           time.Time
+	Ask
+	Digest  string
+	Created time.Time
 }
 
 type approval struct {
@@ -273,7 +301,8 @@ func (s *Store) open(id string) (dir string, unlock func(), err error) {
 
 // Request stores what the model asks for, to wait for the owner. The same
 // operation with the same record returns the job it made before.
-func (s *Store) Request(operation string, a *Action) (*Job, error) {
+func (s *Store) Request(ask Ask, a *Action) (*Job, error) {
+	operation := ask.Operation
 	if err := a.complete(); err != nil {
 		return nil, err
 	}
@@ -313,7 +342,7 @@ func (s *Store) Request(operation string, a *Action) (*Job, error) {
 	if err := create(jobDir, actionFile, record); err != nil {
 		return nil, err
 	}
-	if err := createJSON(jobDir, requestFile, request{operation, digest(record), s.now().UTC()}); err != nil {
+	if err := createJSON(jobDir, requestFile, request{ask, digest(record), s.now().UTC()}); err != nil {
 		return nil, err
 	}
 	return s.load(a.SessionID, id)
@@ -398,7 +427,7 @@ func (s *Store) load(session, id string) (*Job, error) {
 	if a.SessionID != session {
 		return nil, fmt.Errorf("the record of job %s belongs to another session", id)
 	}
-	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created, Action: a}
+	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created, Action: a, Ask: r.Ask}
 	return j, s.state(dir, j)
 }
 
@@ -591,8 +620,120 @@ func (s *Store) CloseSession(id string) ([]*Job, error) {
 				return nil, err
 			}
 		case Spent, Running:
+			if err := s.stop(filepath.Join(dir, j.ID)); err != nil {
+				return nil, err
+			}
 			running = append(running, j)
 		}
 	}
 	return running, nil
+}
+
+// stop asks the job's supervisor to end it.
+func (s *Store) stop(dir string) error {
+	if err := create(dir, cancelFile, nil); !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
+// Cancel denies a job that has not started, and has one that has stopped by
+// its supervisor. It returns before that happens.
+func (s *Store) Cancel(session, id string) (*Job, error) {
+	_, unlock, err := s.session(session)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	j, err := s.Find(session, id)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(s.dir, session, id)
+	switch j.State {
+	case Waiting, Approved:
+		err = createJSON(dir, deniedFile, approval{Digest: j.Digest, Approved: s.now().UTC()})
+	case Spent, Running:
+		err = s.stop(dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.Find(session, id)
+}
+
+// Output returns what a job printed, masked as files are.
+func (s *Store) Output(session, id string) ([]byte, error) {
+	j, err := s.Find(session, id)
+	if err != nil {
+		return nil, err
+	}
+	if j.Result == nil {
+		return nil, fmt.Errorf("job %s is %s and has no output to show", id, j.State)
+	}
+	b, err := read(filepath.Join(s.dir, session, id), outputFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// Accept stores that the owner accepted this content of a repository's tasks
+// file. It takes the place of what was accepted before.
+func (s *Store) Accept(repoID string, tasks []byte) error {
+	dir, name, err := s.accepted(repoID)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err := f.WriteString(digest(tasks)); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// Revoke forgets what was accepted for a repository.
+func (s *Store) Revoke(repoID string) error {
+	dir, name, err := s.accepted(repoID)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// Accepted reports whether this is the content the owner accepted.
+func (s *Store) Accepted(repoID string, tasks []byte) (bool, error) {
+	dir, name, err := s.accepted(repoID)
+	if err != nil {
+		return false, err
+	}
+	b, err := read(dir, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && string(b) == digest(tasks), err
+}
+
+var repoIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+func (s *Store) accepted(repoID string) (dir, name string, err error) {
+	if !repoIDRe.MatchString(repoID) {
+		return "", "", errors.New("this repository has no usable ID")
+	}
+	dir = filepath.Join(s.dir, "accepted")
+	return dir, repoID, s.mkdir(dir)
 }

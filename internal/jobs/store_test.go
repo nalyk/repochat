@@ -95,7 +95,7 @@ func openTest(t *testing.T) (*Store, string) {
 
 func waiting(t *testing.T, s *Store, op string) *Job {
 	t.Helper()
-	j, err := s.Request(op, testStored())
+	j, err := s.Request(Ask{Operation: op}, testStored())
 	if err != nil || j.State != Waiting {
 		t.Fatalf("request: %+v, %v", j, err)
 	}
@@ -231,7 +231,7 @@ func TestApprovalRefusals(t *testing.T) {
 	_, err = s.Spend(sessionA, j.ID, changed)
 	wantErr(t, err, "not the one that was requested")
 	// Both the record and its request replaced: the approval is for another.
-	b, _ := json.Marshal(request{"op", digest(changed.Encode()), time.Now().UTC()})
+	b, _ := json.Marshal(request{Ask{Operation: "op"}, digest(changed.Encode()), time.Now().UTC()})
 	if err := os.WriteFile(filepath.Join(from, requestFile), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -278,21 +278,21 @@ func TestExpiry(t *testing.T) {
 func TestOperation(t *testing.T) {
 	s, _ := openTest(t)
 	j := waiting(t, s, "op")
-	again, err := s.Request("op", testStored())
+	again, err := s.Request(Ask{Operation: "op"}, testStored())
 	if err != nil || again.ID != j.ID {
 		t.Errorf("the same operation gave %+v, %v", again, err)
 	}
 	other := testStored()
 	other.Task = "vet"
-	_, err = s.Request("op", other)
+	_, err = s.Request(Ask{Operation: "op"}, other)
 	wantErr(t, err, "another action")
-	_, err = s.Request("two", testStored())
+	_, err = s.Request(Ask{Operation: "two"}, testStored())
 	wantErr(t, err, "one job at a time")
-	_, err = s.Request("", testStored())
+	_, err = s.Request(Ask{Operation: ""}, testStored())
 	wantErr(t, err, "operation_id")
 	old := testStored()
 	old.SessionID = "aaaaaaaa"
-	_, err = s.Request("op", old)
+	_, err = s.Request(Ask{Operation: "op"}, old)
 	wantErr(t, err, "no full session_id")
 	jobs, err := s.List()
 	if err != nil || len(jobs) != 1 || jobs[0].ID != j.ID {
@@ -310,7 +310,7 @@ func TestCloseSession(t *testing.T) {
 	wantState(t, s, j, Denied)
 	_, err = s.Spend(sessionA, j.ID, testStored())
 	wantErr(t, err, "session has ended")
-	_, err = s.Request("two", testStored())
+	_, err = s.Request(Ask{Operation: "two"}, testStored())
 	wantErr(t, err, "session has ended")
 	if _, err := s.CloseSession(sessionA); err != nil {
 		t.Errorf("a second time: %v", err)
