@@ -101,7 +101,7 @@ Fields are length-prefixed before hashing, so two different records cannot encod
 1. The model calls `run_task`. repochat builds the record, writes its bytes once to a file named by their digest, and stores a request as `waiting`. Nothing runs.
 2. The result tells the model that it is waiting for the owner, with the request's short code.
 3. `repochat approve` reads those bytes and shows what is in them: the task, the full argv, the resolved tool, the checkpoint, the files the job will see and those changed since the base, the network, the limits, the sandbox policy and the code. The policy is shown as a summary with its digest, and in full on request. The default answer is no. The display escapes control and invisible characters, as `repochat trust` does.
-4. On yes, the approval is written with the digest, a 10-minute expiry and a single use.
+4. On yes, the approval is written with the digest, a 10-minute expiry and a single use. The ten minutes are counted on the wall clock and on the time since the computer started, so setting the clock back does not revive an approval, and a restart voids it.
 5. The supervisor reads the same bytes, checks their digest, and launches from the values in them. It never rebuilds the record from the request or the current settings.
 6. It compares the record with the present: the session and its checkpoint, the accepted task, the projection it has just built, the toolchain, its own build and the policy it can apply. Anything missing, unknown or different refuses the launch.
 7. It spends the approval, as described below, and only then starts the job.
@@ -149,10 +149,10 @@ The supervisor is part of the repochat process on the owner's machine. It prepar
 | `session` | the checkpoint as it is, with the session's own tests and build files | "command completed, exit 0" |
 | `pinned` | the checkpoint with the owner's check files laid over it | "pinned checks passed" |
 
-- **Pinned files** are named in the accepted task definition, for example existing `*_test.go` files and the build files. Their content comes from the session's base commit, never from the session. They are added after the projection is built, replace whatever the session has at those paths, and are read-only in the job. A file the session adds under a pinned pattern is left out and listed.
+- **Pinned files** are named in the accepted task definition, for example existing `*_test.go` files and the build files. Their content comes from the session's base commit, never from the session. They are added after the projection is built, replace whatever the session has at those paths, and have no write permission in the job. That stops a mistake, not hostile code: the job owns its copy and can change the permission. A file the session adds under a pinned pattern is left out and listed.
 - **The command** of a pinned task comes from the accepted definition and the pinned toolchain. It does not go through a Makefile or script that the session can edit.
 - **Every receipt** names the origin of each check, as base commit or session, the files pinned, the session files left out, and what masking removed: how many values and in which files. A check that read a masked file is marked as such.
-- **`finish_session`** shows both kinds separately. The owner may require a named pinned task before a merge; then only a `pinned` receipt for the exact checkpoint being merged counts. A `session` receipt, an older checkpoint, `lost` and `unconfirmed` do not.
+- **`finish_session`** shows both kinds separately. The owner may require a named pinned task before a merge, with `merge = "required"` in the task's definition; then only a `pinned` receipt for the exact checkpoint being merged counts. A `session` receipt, an older checkpoint, `lost` and `unconfirmed` do not.
 
 **The limit.** Pinned tests still run in the same process as the code they test. Hostile code can exit early with 0 or tamper with the test's result. So a pinned pass is evidence against mistakes and against edited tests, not proof against code written to deceive. The receipt and the README must say so. Checks that observe the program from outside its process are stronger, and a pinned task can be one.
 
