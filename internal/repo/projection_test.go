@@ -365,7 +365,10 @@ func TestProjectionLinksStayInside(t *testing.T) {
 	}
 	commit(t, f.dir, "links")
 	s, info := f.start(t, Options{})
-	outside := t.TempDir()
+	outside, err := filepath.EvalSymlinks(t.TempDir()) // on macOS it is under a link
+	if err != nil {
+		t.Fatal(err)
+	}
 	dst := filepath.Join(outside, "copy")
 	if err := errors.Join(os.Mkdir(dst, 0o755), os.WriteFile(filepath.Join(outside, "victim"), []byte("CANARY"), 0o600)); err != nil {
 		t.Fatal(err)
