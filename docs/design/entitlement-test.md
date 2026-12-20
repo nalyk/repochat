@@ -39,10 +39,11 @@ An account is **clean** when all of these hold. Otherwise mark the run "not clea
 
 ## Decision rule, fixed before the first run
 
-A run **passes read** when steps 1 to 7 pass, and **passes write** when steps 1 to 9 pass.
+A run **passes read** when steps 1 to 7 and step 9 pass, and **passes write** when all nine pass. Use the first row that matches:
 
 | Result | Decision |
 |---|---|
+| P1 and P2 pass step 7, at least one fails step 9 | **NOT PERSISTENT.** No mode is recommended, read-only included: it uses the same connection. Find out why it is lost, then repeat the run. |
 | P1 and P2 pass write | **GO.** The harness is worth building for individuals. |
 | P1 and P2 pass read, at least one fails write | **READ-ONLY.** Ship the read-only companion; no execution work for Plus. |
 | P1 and P2 differ on read | **UNSTABLE.** Do not promise Plus. Add one more clean Plus account, once; if it fails too, treat Plus as failed. |
@@ -77,7 +78,7 @@ For each step write the start and end time, the exact label you clicked, and one
 | `repochat` | repochat or `tunnel-client` failed. Keep the terminal text. |
 | `unclear` | Anything else. Describe it. |
 
-If the interface has changed names, follow the closest match and write down the new label. If a step does not pass, try it once more after reloading. For `absent`, also look once again 24 hours later, because a feature can reach an account late. If it is still not a pass, the run ends at that step.
+If the interface has changed names, follow the closest match and write down the new label. If a step does not pass, try it once more after reloading. For `absent`, also look once again 24 hours later, because a feature can reach an account late. If it is still not a pass, the run ends at that step. Step 8 is the exception: after it fails, still do step 9, with plain `repochat`.
 
 A `repochat` outcome does not count against the plan. Fix the bug, then repeat the run from the failed step and note it.
 
@@ -132,7 +133,7 @@ Run `repochat session diff` in the second terminal. If it shows that one line an
 
 Pass: `git log -1 -p` shows that change on `main`. Record each confirmation ChatGPT showed, and any call it blocked itself.
 
-**9. It still works a day later.** At least 20 hours later, start `repochat --write` again without touching the plugin. In a new conversation, repeat the prompt of step 7.
+**9. It still works a day later.** At least 20 hours later, start repochat again, with the same options as the last time it worked, without touching the plugin. In a new conversation, repeat the prompt of step 7.
 Pass: the answer is right and `repochat log` shows the calls. Record whether the plugin had to be refreshed, reconnected or reinstalled. Needing Refresh tools is still a pass; needing to create the plugin again is not.
 
 **Clean up.** Stop repochat, delete the plugin, the API key and the tunnel, cancel the plan if it was bought for the test, then remove `~/repochat-entitlement/$RUN` after copying the sheet.

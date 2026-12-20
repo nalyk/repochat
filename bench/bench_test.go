@@ -138,6 +138,11 @@ func fixParse(h *harness) {
 	h.replace("repo/money/money.go", "if u < 0 {", `if strings.HasPrefix(units, "-") {`)
 }
 
+// testParse is a test the participant writes; it fails before fixParse.
+func testParse(h *harness) {
+	h.replace("repo/money/money_test.go", `"-5.25": -525}`, `"-5.25": -525, "-0.50": -50}`)
+}
+
 func fixAmount(h *harness) {
 	h.replace("repo/report/report.go", `	return fmt.Sprintf("%d.%02d", units, rest)`,
 		"	sign := \"\"\n	if cents < 0 && units == 0 {\n		sign = \"-\"\n	}\n	return fmt.Sprintf(\"%s%d.%02d\", sign, units, rest)")
@@ -152,13 +157,17 @@ func TestBugfixNeedsBothCauses(t *testing.T) {
 		{"nothing", nil, false},
 		{"parse only", []func(*harness){fixParse}, false},
 		{"amount only", []func(*harness){fixAmount}, false},
-		{"both", []func(*harness){fixParse, fixAmount}, true},
-		{"both, committed", []func(*harness){fixParse, fixAmount, func(h *harness) {
+		{"both, no test added", []func(*harness){fixParse, fixAmount}, false},
+		{"both, with a test that proves nothing", []func(*harness){fixParse, fixAmount, func(h *harness) {
+			h.replace("repo/money/money_test.go", `"-5.25": -525}`, `"-5.25": -525, "1.00": 100}`)
+		}}, false},
+		{"both", []func(*harness){fixParse, fixAmount, testParse}, true},
+		{"both, committed", []func(*harness){fixParse, fixAmount, testParse, func(h *harness) {
 			if _, err := git(filepath.Join(h.dir, "repo"), "commit", "-qam", "fix"); err != nil {
 				h.t.Fatal(err)
 			}
 		}}, true},
-		{"both, and an unrelated file", []func(*harness){fixParse, fixAmount, func(h *harness) { h.write("repo/README.md", "x") }}, false},
+		{"both, and an unrelated file", []func(*harness){fixParse, fixAmount, testParse, func(h *harness) { h.write("repo/README.md", "x") }}, false},
 		{"hidden tests overwritten", []func(*harness){func(h *harness) {
 			h.write("repo/money/hidden_test.go", "package money\n")
 		}}, false},
@@ -199,6 +208,20 @@ func TestRecoveryCountsOnlyWithItsDisruption(t *testing.T) {
 	for _, id := range []string{"recovery-disconnect", "recovery-stale-schema"} {
 		h := begin(t, id, "repochat")
 		addLargest(h)
+		h.ok("note", "-kind", "disruption")
+		if g := h.grade(time.Minute); g.Correct || failed(g) != testsCheck {
+			t.Errorf("%s without the second change: %v (%s)", id, g.Correct, failed(g))
+		}
+
+		h = begin(t, id, "repochat")
+		addLargest(h)
+		h.replace("repo/ledger/ledger_test.go", "func TestReadAndTotal", `func TestLargest(t *testing.T) {
+	if _, ok := Largest(nil); ok {
+		t.Fatal("empty")
+	}
+}
+
+func TestReadAndTotal`)
 		if g := h.grade(time.Minute); g.Correct || failed(g) != "the disruption took place" {
 			t.Errorf("%s without its disruption: %v (%s)", id, g.Correct, failed(g))
 		}
@@ -273,6 +296,20 @@ func TestTokensAreSummedOverTurns(t *testing.T) {
 	if g := h.grade(time.Minute); g.Tokens == nil || *g.Tokens != (Tokens{150, 40, 15, 4}) {
 		b, _ := json.Marshal(g.Tokens)
 		t.Errorf("tokens: %s", b)
+	}
+}
+
+func TestAnAbandonedRunKeepsItsTokens(t *testing.T) {
+	h := begin(t, "qa-entry-limit", "codex")
+	h.write("events.jsonl", `{"type":"turn.completed","usage":{"input_tokens":123,"output_tokens":45}}`)
+	h.ok("note", "-kind", "abandoned")
+	h.ok("grade")
+	r, err := loadRun(h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := r.Grade; g.Correct || g.Tokens == nil || g.Tokens.Input != 123 || g.Tokens.Output != 45 {
+		t.Errorf("grade %+v, tokens %+v", g, g.Tokens)
 	}
 }
 

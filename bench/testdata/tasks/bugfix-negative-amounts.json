@@ -8,6 +8,7 @@
   "grade": {
     "changed": ["money/money.go", "money/money_test.go", "report/report.go", "report/report_test.go", "ledger/ledger_test.go"],
     "hidden": "negative-amounts",
+    "tests": ["money/money_test.go", "report/report_test.go", "ledger/ledger_test.go"],
     "commands": [["go", "vet", "./..."], ["go", "test", "-count=1", "./..."]]
   }
 }

@@ -69,7 +69,7 @@ For `recovery-disconnect`, leave out `--ephemeral`, continue with `codex exec re
 
 ## Grading runs code the model wrote
 
-Tasks with commands, such as `go test`, execute the model's changes with your user's rights and no sandbox. `grade` refuses until you pass `-run-code`. Do it in a throwaway container or virtual machine. The checks run on a copy, with the task's hidden tests laid over it.
+Tasks with commands, such as `go test`, execute the model's changes with your user's rights and no sandbox. `grade` refuses until you pass `-run-code`. Do it in a throwaway container or virtual machine. The checks run on a copy, with the task's hidden tests laid over it. Where the prompt asks for tests, the participant's tests also run against the original code, where they have to fail.
 
 ## Writing a task
 
