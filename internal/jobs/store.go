@@ -120,10 +120,12 @@ func (j *Job) Code() string { return j.ID[:8] }
 
 // Result is what the supervisor saw at the end.
 type Result struct {
-	State  State // Completed, Failed, TimedOut or Cancelled
-	Exit   int
-	Detail string `json:",omitempty"` // a signal, or why it could not start
-	Ended  time.Time
+	State   State // Completed, Failed, TimedOut or Cancelled
+	Started bool
+	Exited  bool // by itself: Exit says nothing about any other end
+	Exit    int
+	Detail  string `json:",omitempty"` // a signal, or why it could not start
+	Ended   time.Time
 
 	Elapsed     time.Duration
 	Dropped     int64 // bytes of output past the limit
@@ -642,7 +644,7 @@ func (c *Claim) Finish(r Result) error {
 	if err != nil {
 		return err
 	}
-	if r.State == Completed && (!started || r.Exit != 0) {
+	if r.State == Completed && (!started || !r.Exited || r.Exit != 0) {
 		return errors.New("only a program that was seen to start and exit with 0 has completed")
 	}
 	r.Ended = c.now().UTC()

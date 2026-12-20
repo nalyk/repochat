@@ -62,7 +62,7 @@ func supervise(dir string) {
 	check(err)
 	step("start: after")
 	check(c.Started())
-	check(c.Finish(Result{State: Completed}))
+	check(c.Finish(Result{State: Completed, Exited: true}))
 	check(c.Close())
 	fmt.Print("finished")
 }
@@ -162,16 +162,17 @@ func TestLife(t *testing.T) {
 		t.Errorf("the claim carries %+v", c.Action)
 	}
 	wantState(t, s, j, Spent)
-	wantErr(t, c.Finish(Result{State: Completed}), "seen to start")
+	wantErr(t, c.Finish(Result{State: Completed, Exited: true}), "seen to start")
 	if err := c.Started(); err != nil {
 		t.Fatal(err)
 	}
 	wantState(t, s, j, Running)
-	wantErr(t, c.Finish(Result{State: Completed, Exit: 1}), "exit with 0")
-	if err := c.Finish(Result{State: Failed, Exit: 3}); err != nil {
+	wantErr(t, c.Finish(Result{State: Completed, Exited: true, Exit: 1}), "exit with 0")
+	wantErr(t, c.Finish(Result{State: Completed}), "exit with 0")
+	if err := c.Finish(Result{State: Failed, Exited: true, Exit: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Finish(Result{State: Completed}); !errors.Is(err, fs.ErrExist) {
+	if err := c.Finish(Result{State: Completed, Exited: true}); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("a second result: %v", err)
 	}
 	c.Close()

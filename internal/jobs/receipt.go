@@ -39,6 +39,10 @@ func (j *Job) Receipt() string {
 		in = r.Inputs
 		took := r.Elapsed.Round(10 * time.Millisecond)
 		switch {
+		case !r.Started:
+			line("It did not run: %s.", strings.TrimPrefix(r.Detail, notStarted))
+			line("record: %s", j.Digest)
+			return b.String()
 		case j.State == Completed && a.Evidence == EvidencePinned:
 			line("pinned checks passed (exit 0, %v)", took)
 		case j.State == Completed:
@@ -47,6 +51,8 @@ func (j *Job) Receipt() string {
 			line("it was stopped at its time limit (%v)", took)
 		case j.State == Cancelled:
 			line("it was cancelled (%v)", took)
+		case !r.Exited:
+			line("it was ended by the system: %s (%v)", r.Detail, took)
 		case r.Detail != "":
 			line("it failed: %s (exit %d, %v)", r.Detail, r.Exit, took)
 		default:
@@ -68,6 +74,7 @@ func (j *Job) Receipt() string {
 		if len(in.LeftOut) > 0 {
 			line("the session had added these under the same patterns, and the job did not see them: %s", some(in.LeftOut))
 		}
+		line("That they were there does not show that each of them ran: the command and its output tell.")
 		line("This is evidence against mistakes and edited tests, not proof against code written to deceive: the code runs in the same process as its tests.")
 	} else {
 		line("evidence: session. The session's own tests and build files ran, and it can edit them.")
@@ -114,7 +121,7 @@ func Checks(jobs []*Job, checkpoint string) string {
 			}
 		}
 		if last == nil {
-			fmt.Fprintf(&b, "Checks with %s evidence: none ran on this checkpoint.\n", kind)
+			fmt.Fprintf(&b, "Checks with %s evidence: none on record for this checkpoint.\n", kind)
 			continue
 		}
 		fmt.Fprintf(&b, "Checks with %s evidence, the latest on this checkpoint:\n", kind)
@@ -127,7 +134,6 @@ func Checks(jobs []*Job, checkpoint string) string {
 
 // Gate is what the owner's tasks file asks of a merge.
 type Gate struct {
-	store    *Store
 	session  string
 	required []*Task
 }
@@ -136,7 +142,7 @@ type Gate struct {
 // be read is an error: what it requires is then not known. One that the owner
 // has not accepted requires what it says all the same; it can only refuse.
 func (r *Runner) Gate(ctx context.Context, session string) (*Gate, error) {
-	g := &Gate{store: r.Store, session: session}
+	g := &Gate{session: session}
 	data, _, err := r.Sessions.Base(ctx, session, TasksFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return g, nil
@@ -156,13 +162,16 @@ func (r *Runner) Gate(ctx context.Context, session string) (*Gate, error) {
 	return g, nil
 }
 
+// Requires reports whether a merge needs anything at all.
+func (g *Gate) Requires() bool { return len(g.required) > 0 }
+
 // Check refuses a merge of this commit unless every required task has a
 // completed pinned run on it, with the default arguments. Nothing else counts.
-func (g *Gate) Check(session, checkpoint string) error {
+func (g *Gate) Check(store *Store, session, checkpoint string) error {
 	if session != g.session {
 		return errors.New("another session was opened meanwhile")
 	}
-	jobs, err := g.store.Of(session)
+	jobs, err := store.Of(session)
 	if err != nil {
 		return err
 	}

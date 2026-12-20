@@ -191,8 +191,15 @@ func TestExecTools(t *testing.T) {
 		map[string]any{"op": "create", "path": "more.go", "text": "package m\n"}}}); err != nil {
 		t.Fatal(err)
 	}
+	last := ""
+	head := func() string {
+		if info, err := f.s.Current(bg); err == nil {
+			last = info.Head
+		}
+		return last
+	}
 	finish := func() (string, error) {
-		text, _, err := f.call(t, "finish_session", map[string]any{"expected_checkpoint": f.head(t)})
+		text, _, err := f.call(t, "finish_session", map[string]any{"expected_checkpoint": head(), "operation_id": "fin-" + head()[:8]})
 		return text, err
 	}
 	if _, err := finish(); err == nil || !strings.Contains(err.Error(), "requires the pinned checks") {
@@ -209,9 +216,50 @@ func TestExecTools(t *testing.T) {
 	if text, m, err = f.call(t, "run_task", run("op-00006", "test", map[string]any{"pinned": true})); err != nil || m["state"] != "completed" {
 		t.Fatalf("%v\n%s", err, text)
 	}
-	text, err = finish()
-	if err != nil || !strings.Contains(text, "pinned checks passed") || !strings.Contains(text, "command completed, exit 0") {
-		t.Errorf("%v\n%s", err, text)
+	// The same call again tells the same, with the session gone.
+	for range 2 {
+		text, err = finish()
+		if err != nil || !strings.Contains(text, "pinned checks passed") || !strings.Contains(text, "command completed, exit 0") {
+			t.Errorf("%v\n%s", err, text)
+		}
+	}
+}
+
+// A job is attended even when its caller has gone: the owner is told, and an
+// approval is followed by a start.
+func TestRunTaskAttendsWithoutItsCaller(t *testing.T) {
+	f, v := execFixture(t)
+	needExecution(t, v)
+	if _, _, err := f.call(t, "start_session", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Store.Accept(f.s.Owner(), []byte(execTasks)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.s.Current(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := make(chan *jobs.Job, 4)
+	v.Report = func(j *jobs.Job) { told <- j }
+	c := &catalog{owner: f.owner, s: f.s, jobs: v}
+	if _, err := c.startTask(t.Context(), jobs.Ask{Session: info.SessionID, Checkpoint: info.Head, Operation: "op-00001", Task: "version"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []jobs.State{jobs.Waiting, jobs.Completed} {
+		select {
+		case j := <-told:
+			if j.State != want {
+				t.Fatalf("%s, want %s", j.State, want)
+			}
+			if want == jobs.Waiting {
+				if err := v.Store.Answer(j.Session, j.ID, j.Digest, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("never told of %s", want)
+		}
 	}
 }
 

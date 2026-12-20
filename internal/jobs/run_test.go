@@ -245,7 +245,7 @@ func TestRun(t *testing.T) {
 	_, err = p.Launch(t.Context(), j.Session, j.ID)
 	wantErr(t, err, "is completed")
 
-	if j, _ := p.run(p.ask("fail"), Failed); j.Result.Exit != 7 {
+	if j, _ := p.run(p.ask("fail"), Failed); !j.Result.Exited || j.Result.Exit != 7 {
 		t.Errorf("%+v", j.Result)
 	}
 	// The job reads the masked file.
@@ -505,6 +505,32 @@ func TestEvidence(t *testing.T) {
 	ask = p.ask("test")
 	ask.Pinned = true
 	p.run(ask, Completed)
+}
+
+// A session cannot take a package out of "./..." by making it a module of its
+// own, or by a workspace without it: the owner's test there still runs.
+func TestPinnedTestsCannotBeSkipped(t *testing.T) {
+	need(t)
+	if testing.Short() {
+		t.Skip("compiles Go in jobs")
+	}
+	p := newProject(t, map[string]string{
+		"pkg/a/a.go":      "package a\n\nfunc N() int { return 3 }\n",
+		"pkg/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestN(t *testing.T) {\n\tif N() != 3 {\n\t\tt.Fatal(\"wrong number\")\n\t}\n}\n",
+		TasksFile:         strings.Replace(tasksToml, `["*_test.go", "/go.mod"]`, `["*_test.go"]`, 1),
+	})
+	p.edit(map[string]string{
+		"pkg/a/a.go":   "package a\n\nfunc N() int { return 4 }\n",
+		"pkg/a/go.mod": "module example.test/m/pkg/a\n\ngo 1.25\n",
+		"go.work":      "go 1.25\n\nuse ./other\n",
+		"other/go.mod": "module example.test/other\n\ngo 1.25\n",
+	})
+	ask := p.ask("test")
+	ask.Pinned = true
+	j, out := p.run(ask, Failed)
+	if left := j.Result.Inputs.LeftOut; !strings.Contains(out, "wrong number") || !slices.Equal(left, []string{"go.work", "other/go.mod", "pkg/a/go.mod"}) {
+		t.Errorf("left out %v\n%s", left, out)
+	}
 }
 
 // Masking can make a check pass: two secrets that differ are equal once

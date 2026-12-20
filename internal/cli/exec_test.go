@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -156,5 +157,51 @@ func TestApproveAndRun(t *testing.T) {
 	c, out = ttyConsole("y\n")
 	if code := cmdApprove(c, []string{"--root", e.repo}); code != 0 || !strings.Contains(out.String(), "No job of this repository waits") {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+// hook acts once, when the question is being answered, and answers yes.
+type hook struct{ act func() }
+
+func (h *hook) Read(b []byte) (int, error) {
+	if h.act != nil {
+		h.act()
+		h.act = nil
+	}
+	return copy(b, "y\n"), nil
+}
+
+// The terminal says that a required check is missing even when no job was ever
+// asked for, and merges only the checkpoint it showed.
+func TestFinishInTheTerminal(t *testing.T) {
+	e := setup(t, "")
+	withTasks(t, e, "[task.test]\nargv = [\"go\", \"test\", \"./...\"]\npinned = [\"*_test.go\"]\nmerge = \"required\"\n")
+	call := func(tool, args string) {
+		t.Helper()
+		if out, errs, code := runCLI("call", "--write", "--root", e.repo, tool, args); code != 0 {
+			t.Fatal(out, errs)
+		}
+	}
+	call("start_session", "{}")
+	edit := func(n string) {
+		call("apply_changes", `{"changes":[{"op":"create","path":"new`+n+`.txt","text":"x\n"}]}`)
+	}
+	edit("1")
+	c, out := ttyConsole("")
+	c.rd = bufio.NewReader(&hook{act: func() { edit("2") }})
+	if code := cmdSession(c, []string{"finish", "--root", e.repo}); code != 1 {
+		t.Errorf("%d: a checkpoint that was not shown was merged\n%s", code, out)
+	}
+	if !strings.Contains(out.String(), "requires the pinned checks") {
+		t.Errorf("no warning:\n%s", out)
+	}
+	for _, n := range []string{"1", "2"} {
+		if _, err := os.Stat(filepath.Join(e.repo, "new"+n+".txt")); err == nil {
+			t.Errorf("new%s.txt was merged", n)
+		}
+	}
+	c, out = ttyConsole("y\n")
+	if code := cmdSession(c, []string{"finish", "--root", e.repo}); code != 0 {
+		t.Errorf("%d\n%s", code, out)
 	}
 }

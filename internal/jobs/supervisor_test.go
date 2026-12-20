@@ -135,7 +135,7 @@ func TestReceiptsAndGate(t *testing.T) {
 	}
 	refused := func(what string) {
 		t.Helper()
-		if err := gate.Check(p.info.SessionID, p.info.Head); err == nil || !strings.Contains(err.Error(), `requires the pinned checks of the task "test"`) {
+		if err := gate.Check(p.Store, p.info.SessionID, p.info.Head); err == nil || !strings.Contains(err.Error(), `requires the pinned checks of the task "test"`) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
@@ -168,7 +168,7 @@ func TestReceiptsAndGate(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, j.Receipt())
 		}
 	}
-	if err := gate.Check(p.info.SessionID, p.info.Head); err != nil {
+	if err := gate.Check(p.Store, p.info.SessionID, p.info.Head); err != nil {
 		t.Error(err)
 	}
 	jobs, err := p.Store.Of(p.info.SessionID)
@@ -178,13 +178,67 @@ func TestReceiptsAndGate(t *testing.T) {
 	if s := Checks(jobs, p.info.Head); !strings.Contains(s, "pinned checks passed") || !strings.Contains(s, "command completed, exit 0") {
 		t.Errorf("%s", s)
 	}
-	if err := gate.Check(strings.Repeat("0", 32), p.info.Head); err == nil {
+	if err := gate.Check(p.Store, strings.Repeat("0", 32), p.info.Head); err == nil {
 		t.Error("a gate of another session let a merge through")
+	}
+	if err := (&Gate{session: p.info.SessionID}).Check(p.Store, strings.Repeat("0", 32), p.info.Head); err == nil {
+		t.Error("a gate that requires nothing let another session's merge through")
+	}
+	now := *gate.required[0]
+	now.Timeout++
+	if err := (&Gate{session: p.info.SessionID, required: []*Task{&now}}).Check(p.Store, p.info.SessionID, p.info.Head); err == nil {
+		t.Error("a run of the task as it was before was enough")
 	}
 	p.edit(map[string]string{"limit.go": limitGo + "\n// edited\n"})
 	refused("a run on an earlier checkpoint")
-	if s := Checks(jobs, p.info.Head); strings.Count(s, "none ran on this checkpoint") != 2 {
+	if s := Checks(jobs, p.info.Head); strings.Count(s, "none on record for this checkpoint") != 2 {
 		t.Errorf("%s", s)
+	}
+}
+
+// A receipt gives an exit status only for a program that exited by itself, and
+// claims nothing was checked by one that never started.
+func TestReceiptWithoutExit(t *testing.T) {
+	a := &Action{Task: "test", Checkpoint: "abc", Evidence: EvidencePinned}
+	for _, r := range []Result{
+		{State: Failed, Detail: "it did not start: x"}, {State: Cancelled, Detail: "it did not start: x"},
+		{State: Failed, Started: true, Detail: "killed"}, {State: Failed, Started: true, Detail: "it ran out of memory"},
+		{State: TimedOut, Started: true}, {State: Cancelled, Started: true},
+	} {
+		got := (&Job{Action: a, State: r.State, Result: &r}).Receipt()
+		if strings.Contains(got, "exit") {
+			t.Errorf("%+v:\n%s", r, got)
+		}
+		if ran := strings.Contains(got, "checked on") && strings.Contains(got, "evidence:"); ran != r.Started {
+			t.Errorf("%+v:\n%s", r, got)
+		}
+	}
+	r := Result{State: Failed, Started: true, Exited: true, Exit: 7}
+	if got := (&Job{Action: a, State: Failed, Result: &r}).Receipt(); !strings.Contains(got, "command failed, exit 7") {
+		t.Error(got)
+	}
+}
+
+// A supervisor takes over the session's jobs that the last one left.
+func TestResume(t *testing.T) {
+	need(t)
+	p := newProject(t, nil)
+	j := p.approved(p.ask("quick"))
+	v := p.supervisor(nil)
+	if err := v.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		now, err := p.Store.Find(j.Session, j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now.State == Completed {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("still %s", now.State)
+		}
 	}
 }
 

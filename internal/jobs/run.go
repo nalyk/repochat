@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -147,7 +148,7 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 		if len(task.Pinned) == 0 {
 			return nil, nil, fmt.Errorf("the task %s names no pinned files, so it has no pinned run", task.Name)
 		}
-		o.Pinned, evidence = task.Pinned, EvidencePinned
+		o.Pinned, evidence = slices.Concat(task.Pinned, toolPins[argv[0]]), EvidencePinned
 	}
 	p, err := r.Sessions.Project(ctx, o, work)
 	if err != nil {
@@ -320,6 +321,9 @@ func inputs(p *repo.Projection) Inputs {
 	}
 }
 
+// notStarted begins Result.Detail of a job whose program never ran.
+const notStarted = "it did not start: "
+
 func (r *Runner) supervise(ctx context.Context, c *Claim, work string, p *repo.Projection) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -335,12 +339,13 @@ func (r *Runner) supervise(ctx context.Context, c *Claim, work string, p *repo.P
 		if res != nil {
 			return nil // it started and its end is unknown: no result is recorded
 		}
-		end.State, end.Detail = Failed, "it did not start: "+err.Error()
+		end.State, end.Detail = Failed, notStarted+err.Error()
 		if ctx.Err() != nil {
 			end.State = Cancelled
 		}
 		return errors.Join(err, c.Finish(end))
 	}
+	end.Started, end.Exited = res.Started, res.Ended && res.Signal == ""
 	end.Exit, end.Detail, end.Elapsed, end.Dropped = res.ExitCode, res.Signal, res.Elapsed, res.Dropped
 	switch {
 	case res.Cancelled:

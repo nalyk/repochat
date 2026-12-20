@@ -48,6 +48,8 @@ type Finished struct {
 	// Base and Head are the revision that was merged: the session's start
 	// and the session head the merge landed (before any squash).
 	Base, Head string
+	// Session is the session that was merged, as SessionInfo.SessionID.
+	Session string `json:",omitempty"`
 	// Before is the commit the owner's branch was at before the merge, the
 	// full ID: `git diff Before Commit` is what the merge changed.
 	Before string
@@ -846,7 +848,7 @@ func (s *Sessions) FinishCall(ctx context.Context, call Call, squash bool, messa
 
 	// What the merge left: only a branch verifiably at the landed commit
 	// lets the session go.
-	fin := &Finished{Commit: land, Squashed: squash, Files: files, RunsLater: later, Base: rec.Base, Head: head, Before: tip}
+	fin := &Finished{Session: rec.name(), Commit: land, Squashed: squash, Files: files, RunsLater: later, Base: rec.Base, Head: head, Before: tip}
 	now, err := s.ownerTip(wctx, rec)
 	switch {
 	case err != nil:

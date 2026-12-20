@@ -61,7 +61,7 @@ func cmdTools(c *console, args []string) int {
 			return 1
 		}
 		defer ss.Close()
-		opts, done, err := execOptions(&s, ss, func(sessionNote) {})
+		opts, done, err := execOptions(ctx, &s, ss, func(sessionNote) {}, false)
 		if err != nil {
 			c.fail("%v", err)
 			return 1
@@ -187,7 +187,7 @@ func cmdCall(c *console, args []string) int {
 			c.say("%s %s", c.amber("session"), repo.SanitizeLine(n.Note))
 			record(n)
 		}
-		opts, done, err := execOptions(&s, ss, report)
+		opts, done, err := execOptions(ctx, &s, ss, report, false)
 		if err != nil {
 			c.fail("%v", err)
 			return 1

@@ -205,7 +205,7 @@ With `repochat --write --exec`, ChatGPT can ask to run commands that you declare
 argv    = ["go", "test", "-count=1", "{packages}"]   # a list; there is no shell
 network = "none"                       # or "job-local": a loopback of its own. There is no real network
 timeout = "10m"                        # up to 30m
-pinned  = ["*_test.go", "/go.mod"]     # your check files, for pinned runs
+pinned  = ["*_test.go"]                # your check files, for pinned runs; go.mod and go.work always join them
 merge   = "required"                   # finish_session then wants a passed pinned run (default "optional")
 
 [task.test.args.packages]
@@ -227,7 +227,7 @@ repochat doctor            # runs a harmless program in the sandbox and says whe
 
 **What a job gets:** a copy of the checkpoint's files as ChatGPT sees them, so withheld files are missing and secret-looking values are masked; the Go installation, read-only; no network, no credentials, none of your other files. Everything it writes is deleted. Its output, masked like file content, goes to ChatGPT.
 
-**What a result means.** "command completed, exit 0" means only that, because the session can edit its own tests. A pinned run puts your files, from the commit the session started at, in place of the session's, and says "pinned checks passed".
+**What a result means.** "command completed, exit 0" means only that, because the session can edit its own tests. A pinned run puts your files, from the commit the session started at, in place of the session's, and says "pinned checks passed". `go.mod` and `go.work` files are always among them, so a session cannot take a package out of `./...`; one that needs a new dependency fails the pinned run until you have merged that change yourself.
 
 **Limits**
 

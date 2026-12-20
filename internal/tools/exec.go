@@ -117,14 +117,22 @@ func (c *catalog) runTask(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 			return c.writeFail(errors.New(`args is an object of lists of strings, e.g. {"packages": ["./..."]} (nothing was run)`), false)
 		}
 	}
-	j, err := c.jobs.Request(ctx, ask)
+	j, err := c.startTask(ctx, ask, until)
 	if err != nil {
 		return c.writeFail(err, false)
 	}
-	if j, err = c.jobs.Wait(ctx, j.Session, j.ID, until); err != nil {
-		return c.writeFail(err, false)
-	}
 	return c.jobResult("run_task", j, 0)
+}
+
+// startTask asks for a job and waits for it. The job is attended even when
+// the caller has gone, or its time was used up, before the wait began.
+func (c *catalog) startTask(ctx context.Context, ask jobs.Ask, until time.Time) (*jobs.Job, error) {
+	j, err := c.jobs.Request(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	c.jobs.Attend(j)
+	return c.jobs.Wait(ctx, j.Session, j.ID, until)
 }
 
 func (c *catalog) jobStatus(ctx context.Context, a mcp.Args) (mcp.Result, error) {
@@ -162,7 +170,10 @@ func jobMeta(j *jobs.Job) meta {
 	m := meta{"job_id": j.ID, "code": j.Code(), "task": j.Action.Task, "state": string(j.State), "evidence": j.Action.Evidence,
 		"checkpoint": j.Action.Checkpoint, "complete": true}
 	if j.Result != nil {
-		m["exit"], m["output_masks"] = j.Result.Exit, j.Result.OutputMasks
+		m["output_masks"] = j.Result.OutputMasks
+		if j.Result.Exited {
+			m["exit"] = j.Result.Exit
+		}
 	}
 	return m
 }
@@ -209,27 +220,29 @@ func (c *catalog) jobResult(tool string, j *jobs.Job, from int) (mcp.Result, err
 }
 
 // gate makes a finish refuse what the owner's tasks file does not let
-// through. It returns the session it is about, "" when none is open.
-func (c *catalog) gate(ctx context.Context, call *repo.Call) (session string) {
+// through.
+func (c *catalog) gate(ctx context.Context, call *repo.Call) {
 	info, err := c.currentInfo(ctx)
 	if err != nil {
 		call.Check = func(string, string) error { return errors.New("the session could not be read; try again") }
-		return ""
+		return
 	}
 	gate, err := c.jobs.Gate(ctx, info.SessionID)
 	call.Check = func(session, head string) error {
 		if err != nil {
 			return err
 		}
-		return gate.Check(session, head)
+		return gate.Check(c.jobs.Store, session, head)
 	}
-	return info.SessionID
 }
 
 // checks is what a merge says about the checks that ran on it.
 func (c *catalog) checks(session, checkpoint string) string {
 	if c.jobs == nil {
 		return "No checks were run: this repochat was started without --exec.\n"
+	}
+	if session == "" {
+		return "Which checks ran is not known.\n"
 	}
 	list, err := c.jobs.Store.Of(session)
 	if err != nil {

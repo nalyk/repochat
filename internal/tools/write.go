@@ -572,9 +572,9 @@ func (c *catalog) finishSession(ctx context.Context, a mcp.Args) (mcp.Result, er
 	if info, err := c.currentInfo(ctx); err == nil {
 		branch = info.StartBranch
 	}
-	call, session := callOf("finish_session", a), ""
+	call := callOf("finish_session", a)
 	if c.jobs != nil {
-		session = c.gate(ctx, &call)
+		c.gate(ctx, &call)
 	}
 	fin, err := c.s.FinishCall(ctx, call, a.Bool("squash"), a.String("message"))
 	if err != nil {
@@ -584,7 +584,7 @@ func (c *catalog) finishSession(ctx context.Context, a mcp.Args) (mcp.Result, er
 	}
 	if fin.Replayed {
 		// The session that is open now, if any, is not the one that merged.
-		branch, session = "the user's branch", a.String("session_id")
+		branch = "the user's branch"
 	}
 	open, known := c.sessionOpen(ctx)
 	warnings := 0
@@ -605,7 +605,7 @@ func (c *catalog) finishSession(ctx context.Context, a mcp.Args) (mcp.Result, er
 	}
 	footerList(m, "runs_later", fin.RunsLater)
 	footerList(m, "file_list", fin.Files) // "files" is their number here
-	text := finishText(branch, fin, c.checks(session, fin.Head), open, known)
+	text := finishText(branch, fin, c.checks(fin.Session, fin.Head), open, known)
 	if fin.Replayed {
 		text = replayedText(a.String("operation_id"), "the session was merged") + "\n" + text
 	}

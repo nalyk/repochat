@@ -27,6 +27,11 @@ type tool struct {
 // never through the repository.
 var tools = map[string]func(context.Context) (*tool, error){"go": goTool}
 
+// toolPins are the files that decide which of the owner's check files a
+// program runs, as patterns. A pinned run takes them from the owner too: a
+// go.mod in a directory takes it out of "./...", and so can a go.work.
+var toolPins = map[string][]string{"go": {"go.mod", "go.work"}}
+
 const goRoot = "/go"
 
 // goTool is the Go installation that the owner's PATH finds. Modules that the

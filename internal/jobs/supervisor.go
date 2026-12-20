@@ -2,8 +2,11 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
+
+	"github.com/nalyk/repochat/internal/repo"
 )
 
 // Supervisor starts the jobs of one repochat process once the owner has
@@ -67,12 +70,16 @@ func (v *Supervisor) Attend(j *Job) {
 
 // follow returns the job as it was last seen.
 func (v *Supervisor) follow(j *Job) *Job {
-	for v.ctx.Err() == nil {
+	for failed := 0; v.ctx.Err() == nil; {
 		now, err := v.Store.Find(j.Session, j.ID)
 		if err != nil {
-			return j
+			if failed++; failed == 50 { // 10 s: it is damaged or gone, and job_status says so
+				return j
+			}
+			pause(v.ctx, pollEvery)
+			continue
 		}
-		j = now
+		j, failed = now, 0
 		if j.State == Approved {
 			if ended, err := v.Launch(v.ctx, j.Session, j.ID); err == nil {
 				return ended
@@ -89,6 +96,26 @@ func (v *Supervisor) follow(j *Job) *Job {
 		pause(v.ctx, pollEvery)
 	}
 	return j
+}
+
+// Resume attends the jobs of the open session that an earlier process left
+// waiting or approved.
+func (v *Supervisor) Resume(ctx context.Context) error {
+	info, err := v.Sessions.Current(ctx)
+	if errors.Is(err, repo.ErrNoSession) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	list, err := v.Store.Of(info.SessionID)
+	if err != nil {
+		return err
+	}
+	for _, j := range list {
+		v.Attend(j)
+	}
+	return nil
 }
 
 func pause(ctx context.Context, d time.Duration) {

@@ -72,22 +72,33 @@ func jobNote(j *jobs.Job) sessionNote {
 		n.Note = what + " did not run: " + j.Why
 	default:
 		n.Note = what + ": " + string(j.State)
-		if j.Result != nil && j.State == jobs.Failed {
-			n.Note += fmt.Sprintf(", exit %d", j.Result.Exit)
+		if r := j.Result; r != nil && j.State == jobs.Failed {
+			if r.Exited {
+				n.Note += fmt.Sprintf(", exit %d", r.Exit)
+			} else {
+				n.Note += ", " + r.Detail
+			}
 		}
 	}
 	return n
 }
 
 // execOptions adds task execution to a write-mode server when --exec is given.
-// done ends what runs.
-func execOptions(s *session, ss *repo.Sessions, report func(sessionNote)) (opts []tools.Option, done func(), err error) {
+// done ends what runs. resume takes over the jobs that an earlier process
+// left: for a server that stays, not for a single call.
+func execOptions(ctx context.Context, s *session, ss *repo.Sessions, report func(sessionNote), resume bool) (opts []tools.Option, done func(), err error) {
 	if !s.Exec {
 		return nil, func() {}, nil
 	}
 	v, err := supervise(ss, report)
 	if err != nil {
 		return nil, nil, err
+	}
+	if resume {
+		if err := v.Resume(ctx); err != nil {
+			v.Close()
+			return nil, nil, err
+		}
 	}
 	return []tools.Option{tools.WithJobs(v)}, v.Close, nil
 }
@@ -229,7 +240,7 @@ func cmdApprove(c *console, args []string) int {
 			return 1
 		}
 		if yes {
-			c.ok("Approved: one run, within %v. The repochat that is sharing this repository starts it.", jobs.Lifetime)
+			c.ok("Approved: one run, within %v. A repochat that shares this repository with --write --exec starts it; if none is running, start one.", jobs.Lifetime)
 		} else {
 			c.say("Denied.")
 		}
@@ -365,7 +376,7 @@ func cmdJobs(c *console, args []string) int {
 	}
 	for _, j := range list {
 		exit := ""
-		if j.Result != nil {
+		if j.Result != nil && j.Result.Exited {
 			exit = fmt.Sprintf(" exit %d", j.Result.Exit)
 		}
 		fmt.Fprintf(c.out, "%s  %s  %-11s %s @ %s, %s evidence%s\n", j.Code(), j.Created.Local().Format("2006-01-02 15:04"), j.State,
@@ -465,10 +476,15 @@ func cmdTasks(c *console, args []string) int {
 func sayChecks(ctx context.Context, c *console, ss *repo.Sessions, info *repo.SessionInfo) {
 	dir, err := sessionsDir()
 	if err != nil {
+		c.warn("which checks ran could not be read: %v", err)
 		return
 	}
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "jobs", info.SessionID)); err != nil {
-		return // no task was ever asked for in this session
+	runner := &jobs.Runner{Sessions: ss}
+	gate, gateErr := runner.Gate(ctx, info.SessionID)
+	_, err = os.Lstat(filepath.Join(filepath.Dir(dir), "jobs", info.SessionID))
+	asked := !errors.Is(err, fs.ErrNotExist)
+	if !asked && gateErr == nil && !gate.Requires() {
+		return // a repository without tasks, or one that asks for none
 	}
 	store, err := openJobs()
 	if err != nil {
@@ -480,13 +496,14 @@ func sayChecks(ctx context.Context, c *console, ss *repo.Sessions, info *repo.Se
 		c.warn("which checks ran could not be read: %v", err)
 		return
 	}
-	c.say("%s", repo.Sanitize(strings.TrimSpace(jobs.Checks(list, info.Head))))
-	gate, err := (&jobs.Runner{Store: store, Sessions: ss}).Gate(ctx, info.SessionID)
-	if err == nil {
-		err = gate.Check(info.SessionID, info.Head)
+	if asked {
+		c.say("%s", repo.Sanitize(strings.TrimSpace(jobs.Checks(list, info.Head))))
 	}
-	if err != nil {
-		c.warn("%v", err)
+	if gateErr == nil {
+		gateErr = gate.Check(store, info.SessionID, info.Head)
+	}
+	if gateErr != nil {
+		c.warn("%v", gateErr)
 	}
 }
 

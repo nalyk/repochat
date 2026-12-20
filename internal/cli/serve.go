@@ -152,7 +152,7 @@ func cmdMCP(c *console, args []string) int {
 				repo.SanitizeLine(info.Branch), repo.SanitizeLine(info.StartBranch), shortID(info.Base))
 			sink.session(note)
 		}
-		more, done, err := execOptions(&s, ss, sink.session)
+		more, done, err := execOptions(ctx, &s, ss, sink.session, true)
 		if err != nil {
 			fmt.Fprintln(c.errw, "repochat:", repo.Sanitize(err.Error()))
 			return 1

@@ -169,7 +169,8 @@ func cmdSession(c *console, args []string) int {
 		}
 		return 1
 	}
-	fin, err := ss.Finish(ctx, *squash, *message)
+	// Only what was shown: the session can have moved while the question waited.
+	fin, err := ss.FinishCall(ctx, repo.Call{Expect: st.Info.Head, Session: st.Info.SessionID}, *squash, *message)
 	if err != nil {
 		// The engine's text says what was changed and, when the checkout
 		// may be partly updated, how to recover: it is shown whole.
