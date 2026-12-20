@@ -125,28 +125,36 @@ func (r *Runner) Tasks(ctx context.Context, session string) (map[string]*Task, e
 }
 
 // build writes the job's files into work and returns the record of the job as
-// it would be started now.
-func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *repo.Projection, error) {
+// it would be started now, and the names of the modules it can read. Until
+// release is called, the copies of modules stay.
+func (r *Runner) build(ctx context.Context, ask Ask, work string) (_ *Action, _ *repo.Projection, modules []string, release func(), err error) {
+	release = func() {}
+	defer func() {
+		if err != nil {
+			release()
+			release = func() {}
+		}
+	}()
 	if !idRe.MatchString(ask.Session) {
-		return nil, nil, errors.New("give the 32-character session_id that session_status shows; a session from an older repochat has a shorter one and cannot run tasks")
+		return nil, nil, nil, release, errors.New("give the 32-character session_id that session_status shows; a session from an older repochat has a shorter one and cannot run tasks")
 	}
 	tasks, err := r.Tasks(ctx, ask.Session)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, release, err
 	}
 	task := tasks[ask.Task]
 	if task == nil {
-		return nil, nil, fmt.Errorf("there is no task %q", ask.Task)
+		return nil, nil, nil, release, fmt.Errorf("there is no task %q", ask.Task)
 	}
 	argv, err := task.Command(ask.Args)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, release, err
 	}
 	o := repo.ProjectOptions{Session: ask.Session, Checkpoint: ask.Checkpoint}
 	evidence := EvidenceSession
 	if ask.Pinned {
 		if len(task.Pinned) == 0 {
-			return nil, nil, fmt.Errorf("the task %s names no pinned files, so it has no pinned run", task.Name)
+			return nil, nil, nil, release, fmt.Errorf("the task %s names no pinned files, so it has no pinned run", task.Name)
 		}
 		o.Pinned, o.Guarded, evidence = task.Pinned, toolGuards[argv[0]], EvidencePinned
 	}
@@ -154,7 +162,7 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 	if task.Required && ask.Pinned {
 		usual, err := task.Command(nil) // a required task has defaults
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, release, err
 		}
 		if slices.Equal(argv, usual) {
 			merge = MergeRequired
@@ -162,27 +170,28 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 	}
 	p, err := r.Sessions.Project(ctx, o, work)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, release, err
 	}
 	find := tools[argv[0]]
 	if find == nil {
-		return nil, nil, fmt.Errorf("the task %s uses %s, which jobs cannot run; they can run go", task.Name, argv[0])
+		return nil, nil, nil, release, fmt.Errorf("the task %s uses %s, which jobs cannot run; they can run go", task.Name, argv[0])
 	}
 	t, err := find(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, release, err
 	}
 	if task.Modules {
-		entry, err := r.modules(ctx, ask.Session)
+		var entry []string
+		entry, modules, release, err = r.modules(ctx, ask.Session)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, release, err
 		}
 		t.withModules(entry)
 	}
 	argv[0] = t.program
 	runner, err := runnerDigest()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, release, err
 	}
 	a := &Action{
 		RepoID: r.Sessions.Owner(), SessionID: ask.Session, Checkpoint: p.Checkpoint, Projection: p.Digest,
@@ -195,12 +204,12 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 	}
 	s, err := a.spec(work)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, release, err
 	}
 	if a.Policy = sandbox.Policy(s); a.Policy == "" {
-		return nil, nil, errors.New("isolated execution needs Linux on amd64 or arm64")
+		return nil, nil, nil, release, errors.New("isolated execution needs Linux on amd64 or arm64")
 	}
-	return a, p, nil
+	return a, p, modules, release, nil
 }
 
 // Check runs the program of a task, doing nothing, the way a job would run.
@@ -291,11 +300,12 @@ func (r *Runner) Request(ctx context.Context, ask Ask) (*Job, error) {
 		return nil, err
 	}
 	defer done()
-	a, p, err := r.build(ctx, ask, work)
+	a, p, modules, release, err := r.build(ctx, ask, work)
+	defer release()
 	if err != nil {
 		return nil, err
 	}
-	return r.Store.Request(ask, a, inputs(p))
+	return r.Store.Request(ask, a, inputs(p), modules...)
 }
 
 // Launch starts an approved job and returns when it has ended. An error means
@@ -315,7 +325,8 @@ func (r *Runner) Launch(ctx context.Context, session, id string) (*Job, error) {
 		return nil, err
 	}
 	defer done()
-	present, p, err := r.build(ctx, j.Ask, work)
+	present, p, _, release, err := r.build(ctx, j.Ask, work)
+	defer release() // until the job has ended
 	if err != nil {
 		return nil, err
 	}

@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -33,16 +35,17 @@ var (
 type moduleFile struct {
 	rel      string
 	optional bool
+	module   string // path and version
 }
 
 // sumFiles lists what go.sum names: the go.mod of every version that the
 // resolution reads, and the source of those that can be built.
 func sumFiles(sum []byte) (files []moduleFile, versions int, err error) {
 	seen := map[string]bool{}
-	add := func(rel string, optional bool) {
+	add := func(rel, module string, optional bool) {
 		if !seen[rel] {
 			seen[rel] = true
-			files = append(files, moduleFile{rel, optional})
+			files = append(files, moduleFile{rel, optional, module})
 		}
 	}
 	n := 0
@@ -63,13 +66,14 @@ func sumFiles(sum []byte) (files []moduleFile, versions int, err error) {
 		if !filepath.IsLocal(at) {
 			return nil, 0, fmt.Errorf("go.sum, line %d: not a module path", n)
 		}
+		name := f[0] + " " + version
 		if !seen[at+".mod"] {
 			versions++
 		}
-		add(at+".mod", false)
-		add(at+".info", true)
+		add(at+".mod", name, false)
+		add(at+".info", name, true)
 		if !modOnly {
-			add(at+".zip", false)
+			add(at+".zip", name, false)
 		}
 	}
 	return files, versions, nil
@@ -93,64 +97,110 @@ func escapeModule(s string) string {
 // and returns them as a Toolchain entry. Only the last commit of the owner's
 // that the session contains says which: a line that a session adds could
 // otherwise bring in any module this computer has, a private one too. Nothing
-// is downloaded. Go checks every file against go.sum in the job.
-func (r *Runner) modules(ctx context.Context, session string) ([]string, error) {
+// is downloaded. Go checks every file against go.sum in the job. names are the
+// modules that the job can read, for the owner alone: no result for ChatGPT has
+// them.
+//
+// While release has not been called, no copy is removed: hold it until the job
+// that reads the copy has ended.
+func (r *Runner) modules(ctx context.Context, session string) (entry, names []string, release func(), err error) {
 	sum, _, err := r.Sessions.Latest(ctx, session, "go.sum")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errors.New(`the task has modules = "cache", and your branch, as this session has it, has no go.sum`)
+		return nil, nil, nil, errors.New(`the task has modules = "cache", and your branch, as this session has it, has no go.sum`)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("go.sum: %w", err)
+		return nil, nil, nil, fmt.Errorf("go.sum: %w", err)
 	}
 	files, versions, err := sumFiles(sum)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	cmd := exec.CommandContext(ctx, "go", "env", "GOMODCACHE")
 	cmd.Dir = "/"
 	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOFLAGS=", "GOWORK=off")
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("the module cache was not found: %w", err)
+		return nil, nil, nil, fmt.Errorf("the module cache was not found: %w", err)
 	}
 	cache := filepath.Join(strings.TrimSpace(string(out)), "cache", "download")
 
 	want, have, missing, err := inventory(ctx, cache, files)
 	if err != nil {
-		return nil, fmt.Errorf("the module cache: %w", err)
+		return nil, nil, nil, fmt.Errorf("the module cache: %w", err)
 	}
 	dir := filepath.Join(r.Store.dir, modulesPrefix+want)
-	// A copy is used only as long as it is what its name says. One that a
-	// power cut or a half-done removal left is made again.
-	if _, err := os.Lstat(dir); err == nil {
-		if is, _, _, err := inventory(ctx, dir, files); ctx.Err() != nil {
-			return nil, ctx.Err()
-		} else if err != nil || is != want {
-			if err := r.Store.discard(dir); err != nil {
-				return nil, err
-			}
-		}
+	lock, err := r.Store.useModules(ctx, dir, files, want)
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err := r.Store.stage(ctx, cache, files, have, want, dir); err != nil {
-			return nil, fmt.Errorf("copying modules: %w", err)
+			return nil, nil, nil, fmt.Errorf("copying modules: %w", err)
 		}
 	} else if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	now := time.Now()
 	if err := os.Chtimes(dir, now, now); err != nil { // Prune goes by it
-		return nil, err
+		return nil, nil, nil, err
 	}
 	digest, err := digestDir(ctx, dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	what := fmt.Sprintf("%d module version(s) of go.sum", versions)
 	if missing > 0 {
 		what += fmt.Sprintf(", %d file(s) of them not in this computer's module cache", missing)
 	}
-	return []string{dir, modulesDir, what, digest}, nil
+	return []string{dir, modulesDir, what, digest}, readable(files, have), func() { lock.Close() }, nil
+}
+
+// readable names the modules among the files that are there, and says which of
+// them have no source, only a go.mod.
+func readable(files []moduleFile, have []string) (names []string) {
+	there := map[string]bool{}
+	for _, rel := range have {
+		there[rel] = true
+	}
+	source := map[string]bool{}
+	for _, f := range files {
+		if there[f.rel] && !f.optional {
+			source[f.module] = source[f.module] || strings.HasSuffix(f.rel, ".zip")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(source)) {
+		if !source[name] {
+			name += " (only its go.mod)"
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// NewModules compares the modules that a job can read with those of the last
+// run with modules, among the given jobs, whose approval was used. before is
+// nil when there is none, and then all of them are new.
+func NewModules(list []*Job, j *Job) (added []string, before *Job) {
+	for _, o := range list {
+		switch o.State {
+		case Waiting, Denied, Expired:
+			continue // never approved, or not known to have been
+		}
+		if o.ID != j.ID && len(o.Modules) > 0 && o.Action.RepoID == j.Action.RepoID && (before == nil || o.Created.After(before.Created)) {
+			before = o
+		}
+	}
+	for _, m := range j.Modules {
+		if before == nil || !slices.Contains(before.Modules, m) {
+			added = append(added, m)
+		}
+	}
+	return added, before
 }
 
 // inventory identifies the content of those files that are in dir, and lists
@@ -176,6 +226,58 @@ func inventory(ctx context.Context, dir string, files []moduleFile) (id string, 
 		fmt.Fprintf(h, "%s %s\n", sum, f.rel)
 	}
 	return hex.EncodeToString(h.Sum(nil)), have, missing, nil
+}
+
+// modulesLock is held shared by each use of a copy, until its job has ended,
+// and exclusively to remove one. Its name is not one of a copy.
+const modulesLock = ".modules.lock"
+
+func (s *Store) lockModules(how int) (*os.File, error) {
+	return flock(filepath.Join(s.dir, modulesLock), how)
+}
+
+// useModules takes the lock for using the copy at dir, which has the content
+// that want identifies or is not there. One that is there with other content
+// is removed, which only nobody else's use allows.
+func (s *Store) useModules(ctx context.Context, dir string, files []moduleFile, want string) (*os.File, error) {
+	damaged := func() (bool, error) {
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		is, _, _, err := inventory(ctx, dir, files)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return err != nil || is != want, nil
+	}
+	lock, err := s.lockModules(syscall.LOCK_SH)
+	if err != nil {
+		return nil, err
+	}
+	bad, err := damaged()
+	if err != nil || !bad {
+		if err != nil {
+			lock.Close()
+		}
+		return lock, err
+	}
+	// A power cut or a removal that was cut off left it so.
+	lock.Close()
+	ex, err := s.lockModules(syscall.LOCK_EX | syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, errors.New("a copy of the modules is damaged, and a job is using the copies now; ask again when it has ended")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if bad, err = damaged(); err == nil && bad { // again: it may have been made anew
+		err = s.discard(dir)
+	}
+	ex.Close()
+	if err != nil {
+		return nil, err
+	}
+	return s.lockModules(syscall.LOCK_SH)
 }
 
 // stage copies files from one directory to dir, which appears whole and with
@@ -264,6 +366,14 @@ func hashFile(ctx context.Context, name string) (sum string, size int64, err err
 // pruneModules removes copies that no job has used since, and what a killed
 // repochat left of one that it was making or removing.
 func (s *Store) pruneModules(before time.Time) error {
+	lock, err := s.lockModules(syscall.LOCK_EX | syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil // a job uses a copy: another time
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	old, err := filepath.Glob(filepath.Join(s.dir, modulesPrefix+"*"))
 	for _, d := range old {
 		fi, serr := os.Lstat(d)

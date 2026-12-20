@@ -518,7 +518,8 @@ func TestPinnedRunCoversTheChange(t *testing.T) {
 	pinned := func() error {
 		ask := p.ask("test")
 		ask.Pinned = true
-		_, _, err := p.build(t.Context(), ask, t.TempDir())
+		_, _, _, release, err := p.build(t.Context(), ask, t.TempDir())
+		release()
 		return err
 	}
 	var untested *repo.UntestedError

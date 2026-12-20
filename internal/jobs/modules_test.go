@@ -52,6 +52,15 @@ func cached(t *testing.T, cache, path, version, source string) string {
 	return path + " " + version + " " + h1(prefix, files) + "\n" + path + " " + version + "/go.mod " + h1("", files[1:]) + "\n"
 }
 
+// modulesNow is modules for a job that has already ended.
+func (p *project) modulesNow() (entry, names []string, err error) {
+	entry, names, release, err := p.modules(p.t.Context(), p.info.SessionID)
+	if err == nil {
+		release()
+	}
+	return entry, names, err
+}
+
 func modulesProject(t *testing.T, cache string) *project {
 	dep := cached(t, cache, "example.test/Dep", "v1.2.0", "package dep\n\nconst N = 3\n")
 	return newProject(t, map[string]string{
@@ -89,7 +98,7 @@ func TestModulesAreTheOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.edit(map[string]string{"go.sum": string(sum) + private})
-	entry, err := p.modules(t.Context(), p.info.SessionID)
+	entry, all, err := p.modulesNow()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,17 +106,20 @@ func TestModulesAreTheOwners(t *testing.T) {
 	if got := names(t, entry[0]); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
+	if !slices.Equal(all, []string{"example.test/Dep v1.2.0"}) {
+		t.Errorf("the owner is told %q", all)
+	}
 	if entry[1] != modulesDir || entry[2] != "2 module version(s) of go.sum, 1 file(s) of them not in this computer's module cache" {
 		t.Errorf("%q", entry)
 	}
 	// The same again is the same record. Another content is another one.
-	if again, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Equal(again, entry) {
+	if again, _, err := p.modulesNow(); err != nil || !slices.Equal(again, entry) {
 		t.Errorf("%q, %v", again, err)
 	}
 	if err := os.WriteFile(filepath.Join(cache, "cache/download/example.test/!dep/@v/v1.2.0.zip"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	other, err := p.modules(t.Context(), p.info.SessionID)
+	other, _, err := p.modulesNow()
 	if err != nil || other[0] == entry[0] || other[3] == entry[3] {
 		t.Errorf("%q, %v", other, err)
 	}
@@ -115,7 +127,7 @@ func TestModulesAreTheOwners(t *testing.T) {
 	if err := os.Truncate(filepath.Join(other[0], "example.test/!dep/@v/v1.2.0.mod"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Equal(again, other) {
+	if again, _, err := p.modulesNow(); err != nil || !slices.Equal(again, other) {
 		t.Errorf("after damage: %q, %v", again, err)
 	}
 	// What the owner commits later counts once the session has it.
@@ -124,14 +136,14 @@ func TestModulesAreTheOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.git("commit", "-q", "-am", "a dependency")
-	if again, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Equal(again, other) {
+	if again, _, err := p.modulesNow(); err != nil || !slices.Equal(again, other) {
 		t.Errorf("before the update: %q, %v", again, err)
 	}
 	p.edit(map[string]string{"go.sum": string(sum)})
 	if _, err := p.Sessions.Update(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := p.modules(t.Context(), p.info.SessionID); err != nil || !slices.Contains(names(t, updated[0]), "example.test/later/@v/v1.0.0.zip") {
+	if updated, _, err := p.modulesNow(); err != nil || !slices.Contains(names(t, updated[0]), "example.test/later/@v/v1.0.0.zip") {
 		t.Errorf("after the update: %q, %v", updated, err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(p.state, "jobs", modulesPrefix+"tmp-*")); len(left) > 0 {
@@ -234,5 +246,66 @@ func TestModuleCopiesAreWhole(t *testing.T) {
 	}
 	if _, err := os.Lstat(fresh); err != nil {
 		t.Errorf("a copy that may be in the making is gone: %v", err)
+	}
+}
+
+// A copy that a job uses is not removed, even damaged, before the job ends.
+func TestModulesInUseStay(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("GOMODCACHE", cache)
+	p := modulesProject(t, cache)
+	entry, _, release, err := p.modules(t.Context(), p.info.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Store.Prune(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(entry[0]); err != nil {
+		t.Fatalf("pruned while in use: %v", err)
+	}
+	mod := filepath.Join(entry[0], "example.test/!dep/@v/v1.2.0.mod")
+	if err := os.Truncate(mod, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.modulesNow(); err == nil || !strings.Contains(err.Error(), "is using the copies") {
+		t.Errorf("a copy in use was remade: %v", err)
+	}
+	if _, err := os.Lstat(mod); err != nil {
+		t.Errorf("a file of the copy in use is gone: %v", err)
+	}
+	release()
+	again, _, release, err := p.modules(t.Context(), p.info.SessionID)
+	if err != nil || !slices.Equal(again, entry) {
+		t.Fatalf("%q, %v", again, err)
+	}
+	release()
+	if err := p.Store.Prune(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(entry[0]); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("not pruned once unused: %v", err)
+	}
+}
+
+func TestNewModules(t *testing.T) {
+	at := time.Now()
+	job := func(id string, age time.Duration, s State, modules ...string) *Job {
+		return &Job{ID: id, State: s, Created: at.Add(-age), Modules: modules, Action: &Action{RepoID: "r"}}
+	}
+	now := job("now", 0, Waiting, "a v1", "b v2")
+	elsewhere := job("elsewhere", 1, Completed, "a v1", "b v2")
+	elsewhere.Action = &Action{RepoID: "other"}
+	list := []*Job{now, elsewhere, job("denied", 1, Denied, "a v1", "b v2"), job("expired", 1, Expired, "a v1", "b v2"), job("none", 1, Completed)}
+	if added, before := NewModules(list, now); before != nil || len(added) != 2 {
+		t.Errorf("%q, %+v", added, before)
+	}
+	// The latest by age, wherever it is in the list.
+	list = append(list, job("last", 2, Failed, "a v1", "b v1"), job("older", 3, Completed, "a v1", "b v2"))
+	if added, before := NewModules(list, now); before == nil || before.ID != "last" || !slices.Equal(added, []string{"b v2"}) {
+		t.Errorf("%q, %+v", added, before)
+	}
+	if got := readable([]moduleFile{{rel: "a.mod", module: "a v1"}, {rel: "a.zip", module: "a v1"}, {rel: "b.mod", module: "b v1"}, {rel: "c.mod", module: "c v1"}}, []string{"a.mod", "a.zip", "b.mod"}); !slices.Equal(got, []string{"a v1", "b v1 (only its go.mod)"}) {
+		t.Errorf("%q", got)
 	}
 }

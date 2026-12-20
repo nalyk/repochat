@@ -104,6 +104,9 @@ type Job struct {
 	Ask         Ask
 	Inputs      Inputs // as they were when it was asked for
 	Why         string // Denied: the reason
+	// Modules from the module cache that the job can read, for the owner's
+	// terminal. They stay out of everything that ChatGPT gets.
+	Modules []string
 }
 
 // Ask is what the model asked for. It decides nothing: the record is built
@@ -146,6 +149,7 @@ type Inputs struct {
 type request struct {
 	Ask
 	Inputs  Inputs
+	Modules []string `json:",omitempty"`
 	Digest  string
 	Created moment
 }
@@ -328,7 +332,7 @@ func (s *Store) open(id string) (dir string, unlock func(), err error) {
 
 // Request stores what the model asks for, to wait for the owner. The same
 // operation with the same record returns the job it made before.
-func (s *Store) Request(ask Ask, a *Action, in Inputs) (*Job, error) {
+func (s *Store) Request(ask Ask, a *Action, in Inputs, modules ...string) (*Job, error) {
 	operation := ask.Operation
 	if err := a.complete(); err != nil {
 		return nil, err
@@ -373,7 +377,7 @@ func (s *Store) Request(ask Ask, a *Action, in Inputs) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := createJSON(jobDir, requestFile, request{ask, in, digest(record), now}); err != nil {
+	if err := createJSON(jobDir, requestFile, request{ask, in, modules, digest(record), now}); err != nil {
 		return nil, err
 	}
 	return s.load(a.SessionID, id)
@@ -470,7 +474,7 @@ func (s *Store) load(session, id string) (*Job, error) {
 	if a.SessionID != session {
 		return nil, fmt.Errorf("the record of job %s belongs to another session", id)
 	}
-	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created.Wall, Action: a, Ask: r.Ask, Inputs: r.Inputs}
+	j := &Job{ID: id, Session: session, Operation: r.Operation, Digest: r.Digest, Created: r.Created.Wall, Action: a, Ask: r.Ask, Inputs: r.Inputs, Modules: r.Modules}
 	return j, s.state(dir, j, r.Created)
 }
 

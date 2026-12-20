@@ -190,7 +190,7 @@ func cmdApprove(c *console, args []string) int {
 	fs.SetOutput(c.errw)
 	var s session
 	fs.StringVar(&s.Root, "root", "", "repository (default: the one containing the current directory)")
-	full := fs.Bool("full", false, "show the isolation policy and the environment in full")
+	full := fs.Bool("full", false, "show the isolation policy, the environment and the modules in full")
 	if code, ok := parseOptions(c, fs, args); !ok {
 		return code
 	}
@@ -254,6 +254,45 @@ func cmdApprove(c *console, args []string) int {
 	return 0
 }
 
+// showModules tells which modules from the module cache the job can read, and
+// so print to ChatGPT: those that are new since the last approved run, or all.
+func showModules(c *console, p *place, j *jobs.Job, full bool) {
+	if len(j.Modules) == 0 {
+		return
+	}
+	list := func(names []string) {
+		for _, m := range names {
+			c.say("    %s", repo.SanitizeLine(m))
+		}
+	}
+	c.warn("the job can read, and print to ChatGPT, %d module(s) from your module cache, private ones too", len(j.Modules))
+	known, _, err := p.here()
+	added, before := jobs.NewModules(known, j)
+	const most = 20
+	switch {
+	case err != nil:
+		c.warn("which of them are new could not be read: %v", err)
+	case before == nil:
+		c.say("  No approved run with modules is on record to compare with, so all of them are new to this approval.")
+	case len(added) == 0:
+		c.say("  None is new since the last approved run with modules, job %s.", before.Code())
+	default:
+		c.say("  New since the last approved run with modules, job %s:", before.Code())
+		if full || len(added) <= most {
+			list(added)
+		} else {
+			list(added[:most])
+			c.say("    and %d more; --full shows all", len(added)-most)
+		}
+	}
+	if full {
+		c.say("  modules")
+		list(j.Modules)
+	} else {
+		c.say("  --full lists every module.")
+	}
+}
+
 // showJob prints what an approval would cover. Everything comes from the
 // record itself, except the changed files and the counts, which say so.
 func showJob(ctx context.Context, c *console, p *place, j *jobs.Job, full bool) {
@@ -283,6 +322,7 @@ func showJob(ctx context.Context, c *console, p *place, j *jobs.Job, full bool) 
 	} else {
 		line("network", "its own loopback, nothing else")
 	}
+	showModules(c, p, j, full)
 	line("limits", "%s", strings.Join(a.Limits, " "))
 	line("isolation", "policy %s; --full shows it", clip(jobs.PolicyDigest(a), 12))
 	line("record", "%s", j.Digest)

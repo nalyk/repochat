@@ -244,7 +244,7 @@ func TestApprovalRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(request{Ask{Operation: "op"}, Inputs{}, digest(changed.Encode()), now})
+	b, _ := json.Marshal(request{Ask{Operation: "op"}, Inputs{}, nil, digest(changed.Encode()), now})
 	if err := os.WriteFile(filepath.Join(from, requestFile), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
