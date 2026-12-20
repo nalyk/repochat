@@ -582,6 +582,31 @@ func TestProjectGuarded(t *testing.T) {
 	if err := project("*_test.go"); err != nil {
 		t.Errorf("after the update: %v", err)
 	}
-	c.replaceLine(t, "vendor/v.go", 1, "w")
-	refused("vendor/v.go")
+	c.apply(t, "", Change{Op: "create", Path: "new/go.mod", Text: "new\n"})
+	refused("new/go.mod")
+	c.apply(t, "", Change{Op: "remove", Path: "vendor/v.go", FileTag: c.tag(t, "vendor/v.go")})
+	refused("new/go.mod", "vendor/v.go")
+}
+
+// A withheld file that is guarded is counted and never named.
+func TestProjectGuardedNamesNothingWithheld(t *testing.T) {
+	f := newSessionFixture(t, map[string]string{"a_test.go": "check\n", "vendor/.env": "A=1\n"})
+	s, info := f.start(t, Options{})
+	rec, err := s.ensureNamed(bg, info.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, err := s.policy(bg, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "vendor/.env"), []byte("A=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, f.dir, "changed")
+	_, err = s.reader().project(bg, pol, gitCmd(t, f.dir, "rev-parse", "HEAD"), rec.Base, rec.Base, globs(t, "*_test.go"), globs(t, "/vendor"), t.TempDir())
+	var untested *UntestedError
+	if !errors.As(err, &untested) || untested.Withheld == 0 || len(untested.Guarded) > 0 || strings.Contains(err.Error(), ".env") {
+		t.Errorf("%v", err)
+	}
 }
