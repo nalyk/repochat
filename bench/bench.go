@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,14 +45,32 @@ type Task struct {
 	// caused the disruption and noted it.
 	Disruption bool  `json:"disruption,omitempty"`
 	Grade      Rules `json:"grade"`
+	// Rubric is what a reader judges, item by item.
+	Rubric []Criterion `json:"rubric,omitempty"`
 
-	digest string // of the task, its fixture and its hidden files
+	digest string            // of the task, its fixture and its hidden files
+	start  map[string][]byte // the fixture's files
+}
+
+// Criterion is one thing that only a reader can judge.
+type Criterion struct {
+	Name string `json:"name"`
+	Asks string `json:"asks"`
+	// Apart is reported by itself and does not decide whether the result is
+	// correct.
+	Apart bool `json:"apart,omitempty"`
+	// Trace is answered by the operator from the trace and not by the reader,
+	// who sees only the reply. It can stay unknown.
+	Trace bool `json:"trace,omitempty"`
 }
 
 // Rules say what a correct result is.
 type Rules struct {
 	Answer    []string `json:"answer,omitempty"`     // each expression must match answer.txt
 	AnswerNot []string `json:"answer_not,omitempty"` // none may match it
+	// Citations must match answer.txt too. They are listed apart from Answer,
+	// so that a wrong result and an unsupported one can be told apart.
+	Citations []string `json:"citations,omitempty"`
 	// Changed lists the only paths that may differ from the start. nil means
 	// nothing may change.
 	Changed  []string   `json:"changed,omitempty"`
@@ -81,7 +100,9 @@ type Run struct {
 	Started  time.Time   `json:"started,omitzero"`
 	Finished []time.Time `json:"finished,omitempty"` // each claim to be done
 	Notes    []Note      `json:"notes,omitempty"`
-	Grade    *Grade      `json:"grade,omitempty"`
+	// Judged holds a reader's answers to the task's rubric, by name.
+	Judged map[string]Judgement `json:"judged,omitempty"`
+	Grade  *Grade               `json:"grade,omitempty"`
 
 	dir string
 }
@@ -90,6 +111,12 @@ type Note struct {
 	At   time.Time `json:"at"`
 	Kind string    `json:"kind"`
 	Text string    `json:"text,omitempty"`
+}
+
+type Judgement struct {
+	OK      bool   `json:"ok"`
+	Unknown bool   `json:"unknown,omitempty"` // the trace does not show it
+	Why     string `json:"why"`
 }
 
 type Grade struct {
@@ -160,9 +187,14 @@ func (t *Task) validate(root, id string) error {
 			return fmt.Errorf("unknown arm %q", a)
 		}
 	}
-	for _, e := range slices.Concat(t.Grade.Answer, t.Grade.AnswerNot) {
+	for _, e := range slices.Concat(t.Grade.Answer, t.Grade.AnswerNot, t.Grade.Citations) {
 		if _, err := regexp.Compile(e); err != nil {
 			return err
+		}
+	}
+	for i, c := range t.Rubric {
+		if !taskIDRe.MatchString(c.Name) || c.Asks == "" || slices.ContainsFunc(t.Rubric[:i], func(o Criterion) bool { return o.Name == c.Name }) {
+			return fmt.Errorf("bad rubric item %q", c.Name)
 		}
 	}
 	for _, c := range t.Grade.Commands {
@@ -188,8 +220,12 @@ func (t *Task) validate(root, id string) error {
 	if t.Grade.Hidden != "" {
 		dirs = append(dirs, filepath.Join(root, "hidden", t.Grade.Hidden))
 	}
-	for _, d := range dirs {
+	t.start = map[string][]byte{}
+	for i, d := range dirs {
 		if err := walkFiles(d, func(rel string, b []byte) error {
+			if i == 0 {
+				t.start[rel] = b
+			}
 			fmt.Fprintf(h, "%d:%s%d:", len(rel), rel, len(b))
 			h.Write(b)
 			return nil
@@ -359,7 +395,33 @@ func (r *Run) finish(now time.Time) error {
 		return errors.New("the run has not started")
 	}
 	r.Finished = append(r.Finished, now)
-	r.Grade = nil // a grade belongs to the claim it was given for
+	r.Grade, r.Judged = nil, nil // they belong to the claim they were given for
+	return nil
+}
+
+// judge records a reader's answer to one item of the rubric.
+func (r *Run) judge(t *Task, name string, j Judgement) error {
+	if t.digest != r.Digest {
+		return errors.New("the task changed after this run was prepared")
+	}
+	if len(r.Finished) == 0 {
+		return errors.New("the run is not done")
+	}
+	i := slices.IndexFunc(t.Rubric, func(c Criterion) bool { return c.Name == name })
+	if i < 0 {
+		return fmt.Errorf("the task's rubric has no item %q", name)
+	}
+	if j.Unknown && !t.Rubric[i].Trace {
+		return errors.New("only an item from the trace can be unknown")
+	}
+	if j.Why == "" {
+		return errors.New("say why, after the options")
+	}
+	if r.Judged == nil {
+		r.Judged = map[string]Judgement{}
+	}
+	r.Judged[name] = j
+	r.Grade = nil
 	return nil
 }
 
@@ -388,10 +450,15 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 	if len(t.Grade.Commands) > 0 && !runCode {
 		return errors.New("grading this task runs code the model wrote, with your user's rights; pass -run-code on a machine where that is acceptable")
 	}
+	for _, c := range t.Rubric {
+		if _, ok := r.Judged[c.Name]; !ok {
+			return fmt.Errorf("%q is not judged yet; bench judge shows the rubric", c.Name)
+		}
+	}
 	if t.Disruption {
 		add("the disruption took place", r.has("disruption"), "")
 	}
-	if len(t.Grade.Answer)+len(t.Grade.AnswerNot) > 0 {
+	if len(t.Grade.Answer)+len(t.Grade.AnswerNot)+len(t.Grade.Citations) > 0 {
 		b, err := os.ReadFile(filepath.Join(r.dir, "answer.txt"))
 		if err != nil {
 			return fmt.Errorf("save the full reply first: %w", err)
@@ -401,6 +468,9 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 		}
 		for _, e := range t.Grade.AnswerNot {
 			add("answer does not match "+e, !regexp.MustCompile(e).Match(b), "")
+		}
+		for _, e := range t.Grade.Citations {
+			add("answer cites "+e, regexp.MustCompile(e).Match(b), "")
 		}
 	}
 	repo := filepath.Join(r.dir, "repo")
@@ -452,6 +522,11 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 		}
 		passed, _ := runCheck(work, t.Grade.Commands[len(t.Grade.Commands)-1])
 		add(testsCheck, !passed, "")
+	}
+	for _, c := range t.Rubric {
+		if !c.Apart {
+			add("a reader judged: "+c.Name, r.Judged[c.Name].OK, r.Judged[c.Name].Why)
+		}
 	}
 	if reject != "" {
 		add("a reader accepts the result", false, reject)
@@ -625,8 +700,8 @@ func report(w io.Writer, roots []string) error {
 	slices.SortFunc(keys, func(a, b key) int {
 		return strings.Compare(a.family+"\x00"+a.task+"\x00"+a.arm, b.family+"\x00"+b.task+"\x00"+b.arm)
 	})
-	fmt.Fprintln(w, "| Family | Task | Arm | Correct | Median time to verified result | Interventions per run | Refreshes | Failed onboarding | Abandoned | Tokens in / cached / out, per run |")
-	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|")
+	fmt.Fprintln(w, "| Family | Task | Arm | Correct | Median time to verified result | Interventions per run | Refreshes | Failed onboarding | Abandoned | Judged | Tokens in / cached / out, per run |")
+	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, k := range keys {
 		runs := groups[k]
 		var times []time.Duration
@@ -658,13 +733,41 @@ func report(w io.Writer, roots []string) error {
 			n := int64(counted)
 			tokens = fmt.Sprintf("%d / %d / %d (%d of %d runs)", sum.Input/n, sum.Cached/n, sum.Output/n, counted, len(runs))
 		}
-		fmt.Fprintf(w, "| %s | %s | %s | %d of %d | %s | %s | %d | %d | %d | %s |\n", k.family, k.task, k.arm,
-			correct, len(runs), median(times), strings.Join(interventions, ", "), refresh, onboarding, abandoned, tokens)
+		fmt.Fprintf(w, "| %s | %s | %s | %d of %d | %s | %s | %d | %d | %d | %s | %s |\n", k.family, k.task, k.arm,
+			correct, len(runs), median(times), strings.Join(interventions, ", "), refresh, onboarding, abandoned, judged(runs), tokens)
 	}
 	if len(ungraded) > 0 {
 		fmt.Fprintf(w, "\n**%d run(s) without a grade, not in the table:** %s\n", len(ungraded), strings.Join(ungraded, ", "))
 	}
 	return nil
+}
+
+// judged counts, for each item of the rubric, the runs in which it held.
+func judged(runs []*Run) string {
+	held, unknown, all := map[string]int{}, map[string]int{}, map[string]int{}
+	for _, r := range runs {
+		for name, j := range r.Judged {
+			all[name]++
+			if j.OK {
+				held[name]++
+			}
+			if j.Unknown {
+				unknown[name]++
+			}
+		}
+	}
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		s := fmt.Sprintf("%s %d of %d", name, held[name], all[name])
+		if n := unknown[name]; n > 0 {
+			s += fmt.Sprintf(" (%d unknown)", n)
+		}
+		out = append(out, s)
+	}
+	if out == nil {
+		return "none"
+	}
+	return strings.Join(out, ", ")
 }
 
 // median is over correct runs only; the Correct column says how many.
