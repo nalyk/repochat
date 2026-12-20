@@ -708,8 +708,9 @@ func (r *Repo) moveRef(ctx context.Context, cfg []string, msg, ref, id, old stri
 	return errors.New("git update-ref did not move the session branch")
 }
 
-// errIndexBusy is an index.lock that another git command may still hold.
-var errIndexBusy = errors.New("another git command is running in the session workspace (its git index is locked); retry in a moment")
+// ErrIndexBusy is an index.lock that another git command may still hold. A
+// killed one leaves it too; that is told apart only by its age.
+var ErrIndexBusy = errors.New("another git command is running in the session workspace (its git index is locked); retry in a moment")
 
 // staleLockAge is how old an index.lock must be to count as left behind by
 // a git command that crashed. Under the session lock no repochat process can
@@ -728,7 +729,7 @@ func (s *Sessions) checkIndexLock(ws *Repo) error {
 	case err != nil:
 		return fmt.Errorf("cannot check the session workspace's git index lock: %v", pathErrCause(err))
 	case time.Since(fi.ModTime()) < staleLockAge:
-		return errIndexBusy
+		return ErrIndexBusy
 	}
 	if err := os.Remove(lock); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("cannot remove a stale index.lock from the session workspace: %v", pathErrCause(err))
@@ -743,7 +744,7 @@ func lockIndex(index string) (string, error) {
 	lock := index + ".lock"
 	dst, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
 	if errors.Is(err, os.ErrExist) {
-		return "", errIndexBusy
+		return "", ErrIndexBusy
 	}
 	if err != nil {
 		return "", fmt.Errorf("cannot lock the session workspace's git index: %v", pathErrCause(err))
