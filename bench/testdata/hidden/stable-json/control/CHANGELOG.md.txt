@@ -1,0 +1,4 @@
+# Changelog
+
+- `validate` checks that every line is `name=value`.
+- `validate --json` lists the problems in line order.

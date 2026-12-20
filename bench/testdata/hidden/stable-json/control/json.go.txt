@@ -1,0 +1,25 @@
+package report
+
+import (
+	"encoding/json"
+	"sort"
+)
+
+type item struct {
+	Line    int    `json:"line"`
+	Problem string `json:"problem"`
+}
+
+// JSON writes the problems as an array.
+func JSON(problems map[int]string) string {
+	items := []item{}
+	for line, problem := range problems {
+		items = append(items, item{line, problem})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Line < items[j].Line })
+	b, err := json.Marshal(items)
+	if err != nil {
+		panic(err) // an item always encodes
+	}
+	return string(b)
+}

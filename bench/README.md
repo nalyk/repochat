@@ -1,8 +1,14 @@
 # Benchmark: repochat against plain Chat and Codex
 
-Status on 2026-12-20: **a skeleton with four sample tasks. No benchmark run has been made.** Tracked in [#10](https://github.com/nalyk/repochat/issues/10).
+Status on 2026-12-20: **a grader, four sample tasks and three tasks specified by Dots. No benchmark run has been made.** Tracked in [#10](https://github.com/nalyk/repochat/issues/10).
 
-The question is whether repochat in ChatGPT gets real work done better than the two things people already have: ChatGPT with pasted files, and Codex. The answer decides what is built next. The samples show the format and test the grader. They are too small to measure anything; the real tasks come from issues labelled `for:dots`.
+The question is whether repochat in ChatGPT gets real work done better than the two things people already have: ChatGPT with pasted files, and Codex. The answer decides what is built next. The samples (`bugfix-negative-amounts`, `qa-entry-limit`, `recovery-disconnect`, `recovery-stale-schema`) show the format and test the grader. They are too small to measure anything. The tasks to run are:
+
+| Task | What it asks | Specified in |
+|---|---|---|
+| `qa-explicit-zero` | why two programs treat an explicit `false` or `0` differently, with a table of what each prints | [#25](https://github.com/nalyk/repochat/issues/25) |
+| `bugfix-import-retry` | make retried and simultaneous CSV imports idempotent, across two packages | [#26](https://github.com/nalyk/repochat/issues/26) |
+| `recovery-unconfirmed-write` | finish after the connection dropped between saving an edit and confirming it | [#27](https://github.com/nalyk/repochat/issues/27) |
 
 ## What is compared
 
@@ -22,7 +28,7 @@ The question is whether repochat in ChatGPT gets real work done better than the 
 
 Four numbers, always shown separately and never combined into one score:
 
-- **Correctness:** every check of the task passes. For a question, expressions must match the saved reply, and a reader then confirms it. A reader can reject what the checks accept, never the reverse.
+- **Correctness:** every check of the task passes. For a question, expressions must match the saved reply, and a reader then confirms it. A reader can reject what the checks accept, never the reverse. `grade` lists wrong values ("answer matches") apart from missing sources ("answer cites").
 - **Time to verified result:** from sending the prompt to the last `done` before the result was found correct. Reported for correct runs only, next to how many there were.
 - **Human interventions:** anything the operator did beyond the prompt and the task's own instructions, such as a correction, a hint, a file pasted, an edit applied by hand or an approval. One note each. In the `chat` arm pasting is the cost being measured, so it counts.
 - **Usage:** for Codex, the tokens in `events.jsonl`. ChatGPT shows no token count, so the report says "not available" rather than estimating. For every arm, note what the account's usage page shows before and after.
@@ -66,6 +72,20 @@ codex exec --json --ephemeral --ignore-user-config --sandbox workspace-write \
 For `recovery-disconnect`, leave out `--ephemeral`, continue with `codex exec resume --last`, and append its events to the same file.
 
 `go run ./bench report ~/bench` prints the comparison as a table.
+
+## Cutting the connection
+
+`recovery-unconfirmed-write` needs the connection to drop after the edit is saved and before it is confirmed. A person cannot hit that moment, so `bench cut` does:
+
+```bash
+go run ./bench cut -run DIR -pid PID   # in a second terminal, before you send the prompt
+```
+
+It watches the run's repository, and kills process `PID` and everything it started as soon as a repochat checkpoint or a changed file appears. It records the disruption and what it saw. It cannot see the confirmation itself, so check that the participant got none. If it did, the run does not count as a test of this: note it as `abandoned`, with the reason.
+
+Checked on Linux against `repochat mcp --write` over stdio, without ChatGPT or the tunnel: in 20 of 20 runs the edit was saved and no answer came. After a restart the repeated call was reported as already done, and the result matched the control. Not checked yet: the same through ChatGPT, with Codex, or on macOS.
+
+After such a cut, repochat may refuse to start for up to a minute, because git's index lock was left behind. Start it again then. The wait is part of the measured time.
 
 ## Grading runs code the model wrote
 

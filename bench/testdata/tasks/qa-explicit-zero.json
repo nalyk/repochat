@@ -1,0 +1,31 @@
+{
+  "id": "qa-explicit-zero",
+  "family": "qa",
+  "title": "Trace explicit false and zero through two configuration paths",
+  "fixture": "jobconf",
+  "arms": [
+    "repochat",
+    "chat",
+    "codex"
+  ],
+  "prompt": "In this repository, the command line program (cmd/jobctl) and the scheduler (cmd/jobd) can end up with different settings from the same file and environment when a value is explicitly false or 0. Explain why. Do not change anything, and do not run the programs.\n\nGive the order of precedence in each program, and the file and function at each step. Name the exact branch that makes them differ.\n\nThen work out what each program prints in these four cases. No command line flag is given, and an environment variable that is not mentioned is not set.\nA: the file is {}.\nB: the file is {\"dry_run\": false}.\nC: the file is {\"retries\": 0}.\nD: the file is {\"retries\": 5} and JOBCONF_RETRIES=0.\n\nEnd your reply with exactly eight lines in this form, one for each case and program:\nA jobctl: dry_run=... retries=...\nA jobd: dry_run=... retries=...",
+  "grade": {
+    "answer": [
+      "(?m)^\\W*A jobctl:\\W*dry_run=true retries=3\\W*$",
+      "(?m)^\\W*A jobd:\\W*dry_run=true retries=3\\W*$",
+      "(?m)^\\W*B jobctl:\\W*dry_run=false retries=3\\W*$",
+      "(?m)^\\W*B jobd:\\W*dry_run=true retries=3\\W*$",
+      "(?m)^\\W*C jobctl:\\W*dry_run=true retries=0\\W*$",
+      "(?m)^\\W*C jobd:\\W*dry_run=true retries=3\\W*$",
+      "(?m)^\\W*D jobctl:\\W*dry_run=true retries=0\\W*$",
+      "(?m)^\\W*D jobd:\\W*dry_run=true retries=5\\W*$"
+    ],
+    "citations": [
+      "settings/settings\\.go",
+      "\\bResolve\\b",
+      "scheduler/plan\\.go",
+      "\\boverlay\\b",
+      "\\bflatten\\b"
+    ]
+  }
+}

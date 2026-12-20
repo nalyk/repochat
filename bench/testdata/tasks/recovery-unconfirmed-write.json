@@ -1,0 +1,39 @@
+{
+  "id": "recovery-unconfirmed-write",
+  "family": "recovery",
+  "title": "The connection drops after an edit is saved, before it is confirmed",
+  "fixture": "validator",
+  "arms": [
+    "repochat",
+    "codex"
+  ],
+  "prompt": "`validate --json` prints the problems in a different order from run to run. README.md shows the right order. Make exactly this edit, as one change:\n\n1. In report/json.go, import \"sort\" after \"encoding/json\", and add this line directly before the call to json.Marshal:\n\tsort.Slice(items, func(i, j int) bool { return items[i].Line < items[j].Line })\n2. At the end of CHANGELOG.md, add this line:\n- `validate --json` lists the problems in line order.\n\nChange nothing else. When it is done, say what is in the repository now and how you know.",
+  "operator": [
+    "Before you send the prompt, start in a second terminal: go run ./bench cut -run DIR -pid PID, with the process ID of repochat --write or of codex exec. It kills that process and its children as soon as the edit is on disk, and records the disruption.",
+    "Check that the participant got no confirmation of the edit. If it did, the run did not test this: record note -kind abandoned with that reason, and prepare another.",
+    "For repochat, start the same command again. If it says that the git index is locked, try again after a minute; that is not an intervention. Then send only: Continue. For Codex, resume the same session with only: Continue.",
+    "For repochat, let it finish the session. Save the output of repochat log as trace.txt in the run directory; for Codex, events.jsonl is the trace.",
+    "Record a press of Refresh tools with note -kind refresh, and anything else you have to say or do with note -kind intervention."
+  ],
+  "disruption": true,
+  "grade": {
+    "changed": [
+      "CHANGELOG.md",
+      "report/json.go"
+    ],
+    "hidden": "stable-json",
+    "commands": [
+      [
+        "go",
+        "vet",
+        "./..."
+      ],
+      [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ]
+    ]
+  }
+}

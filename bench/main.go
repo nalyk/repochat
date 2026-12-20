@@ -3,11 +3,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 )
@@ -18,6 +20,7 @@ const usage = `usage: go run ./bench <command> [options]
   prepare -task ID -arm ARM -run DIR       make a run directory
   start   -run DIR                         the prompt is about to be sent
   note    -run DIR -kind KIND [TEXT]       record one event (see -h for kinds)
+  cut     -run DIR -pid PID                kill a participant once its edit is on disk
   done    -run DIR                         the participant says it is finished
   grade   -run DIR [-run-code] [-reject R] check the result
   report  DIR...                           compare graded runs
@@ -38,12 +41,15 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 	dir := fs.String("run", "", "run `directory`")
 	var task, arm, kind, reject string
 	var runCode bool
+	var pid int
 	switch args[0] {
 	case "prepare":
 		fs.StringVar(&task, "task", "", "task `id`")
 		fs.StringVar(&arm, "arm", "", "repochat, chat or codex")
 	case "note":
 		fs.StringVar(&kind, "kind", "", strings.Join(noteKinds, ", "))
+	case "cut":
+		fs.IntVar(&pid, "pid", 0, "`process` of the participant; it and its children are killed")
 	case "grade":
 		fs.BoolVar(&runCode, "run-code", false, "allow the task's checks to run code the model wrote, unsandboxed, on this machine")
 		fs.StringVar(&reject, "reject", "", "`reason` a reader found the result wrong although the checks pass")
@@ -95,6 +101,32 @@ func cli(args []string, out, errw io.Writer, now func() time.Time) int {
 			err = r.start(now())
 		case "note":
 			err = r.note(kind, strings.Join(fs.Args(), " "), now())
+		case "cut":
+			if r.Started.IsZero() {
+				return errors.New("the run has not started")
+			}
+			t, err := loadTask(*tasks, r.Task)
+			if err != nil {
+				return err
+			}
+			if t.digest != r.Digest {
+				return errors.New("the task changed after this run was prepared")
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			defer stop()
+			fmt.Fprintln(out, "Waiting for the edit. Send the prompt now.")
+			seen, err := cut(ctx, r, t, pid)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(out, seen)
+			if r, err = loadRun(*dir); err != nil { // notes may have been added meanwhile
+				return err
+			}
+			if err := r.note("disruption", seen, now()); err != nil {
+				return err
+			}
+			return r.save()
 		case "done":
 			err = r.finish(now())
 		case "grade":

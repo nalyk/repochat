@@ -45,13 +45,17 @@ type Task struct {
 	Disruption bool  `json:"disruption,omitempty"`
 	Grade      Rules `json:"grade"`
 
-	digest string // of the task, its fixture and its hidden files
+	digest string            // of the task, its fixture and its hidden files
+	start  map[string][]byte // the fixture's files
 }
 
 // Rules say what a correct result is.
 type Rules struct {
 	Answer    []string `json:"answer,omitempty"`     // each expression must match answer.txt
 	AnswerNot []string `json:"answer_not,omitempty"` // none may match it
+	// Citations must match answer.txt too. They are listed apart from Answer,
+	// so that a wrong result and an unsupported one can be told apart.
+	Citations []string `json:"citations,omitempty"`
 	// Changed lists the only paths that may differ from the start. nil means
 	// nothing may change.
 	Changed  []string   `json:"changed,omitempty"`
@@ -160,7 +164,7 @@ func (t *Task) validate(root, id string) error {
 			return fmt.Errorf("unknown arm %q", a)
 		}
 	}
-	for _, e := range slices.Concat(t.Grade.Answer, t.Grade.AnswerNot) {
+	for _, e := range slices.Concat(t.Grade.Answer, t.Grade.AnswerNot, t.Grade.Citations) {
 		if _, err := regexp.Compile(e); err != nil {
 			return err
 		}
@@ -188,8 +192,12 @@ func (t *Task) validate(root, id string) error {
 	if t.Grade.Hidden != "" {
 		dirs = append(dirs, filepath.Join(root, "hidden", t.Grade.Hidden))
 	}
-	for _, d := range dirs {
+	t.start = map[string][]byte{}
+	for i, d := range dirs {
 		if err := walkFiles(d, func(rel string, b []byte) error {
+			if i == 0 {
+				t.start[rel] = b
+			}
 			fmt.Fprintf(h, "%d:%s%d:", len(rel), rel, len(b))
 			h.Write(b)
 			return nil
@@ -391,7 +399,7 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 	if t.Disruption {
 		add("the disruption took place", r.has("disruption"), "")
 	}
-	if len(t.Grade.Answer)+len(t.Grade.AnswerNot) > 0 {
+	if len(t.Grade.Answer)+len(t.Grade.AnswerNot)+len(t.Grade.Citations) > 0 {
 		b, err := os.ReadFile(filepath.Join(r.dir, "answer.txt"))
 		if err != nil {
 			return fmt.Errorf("save the full reply first: %w", err)
@@ -401,6 +409,9 @@ func (r *Run) grade(root string, t *Task, runCode bool, reject string) error {
 		}
 		for _, e := range t.Grade.AnswerNot {
 			add("answer does not match "+e, !regexp.MustCompile(e).Match(b), "")
+		}
+		for _, e := range t.Grade.Citations {
+			add("answer cites "+e, regexp.MustCompile(e).Match(b), "")
 		}
 	}
 	repo := filepath.Join(r.dir, "repo")
