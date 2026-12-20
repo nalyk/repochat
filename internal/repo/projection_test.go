@@ -538,7 +538,11 @@ func TestProjectPinnedMisses(t *testing.T) {
 // One that came from the owner's branch does not, nor does what cannot be
 // copied from there.
 func TestProjectGuarded(t *testing.T) {
-	c := newApplyFixture(t, map[string]string{"a_test.go": "check\n", "go.mod": "one\n", "vendor/v.go": "v\n", "in/vendor/x.go": "x\n", "a.go": "a\n"}, nil)
+	c := newApplyFixture(t, map[string]string{"a_test.go": "check\n", "go.mod": "one\n", "vendor/v.go": "older\n", "in/vendor/x.go": "x\n", "a.go": "a\n"}, func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "vendor/v.go"), []byte("v\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
 	project := func(pinned ...string) error {
 		t.Helper()
 		info, err := c.s.Current(bg)
@@ -582,6 +586,25 @@ func TestProjectGuarded(t *testing.T) {
 	if err := project("*_test.go"); err != nil {
 		t.Errorf("after the update: %v", err)
 	}
+	// Taking back what the owner committed is a change, though it is how the
+	// session started.
+	c.apply(t, "", Change{Op: "remove", Path: "sub/go.mod", FileTag: c.tag(t, "sub/go.mod")})
+	refused("sub/go.mod")
+	c.apply(t, "", Change{Op: "create", Path: "sub/go.mod", Text: "sub\n"})
+	c.replaceLine(t, "go.mod", 1, "one")
+	refused("go.mod")
+	c.replaceLine(t, "go.mod", 1, "two")
+	if err := project("*_test.go"); err != nil {
+		t.Errorf("as the owner has it again: %v", err)
+	}
+	// With the branch moved back past it, the start is what counts.
+	gitCmd(t, c.f.dir, "checkout", "-q", "--detach")
+	gitCmd(t, c.f.dir, "branch", "-f", "main", "HEAD~2")
+	var untested *UntestedError
+	if err := project("*_test.go"); !errors.As(err, &untested) || !slices.Equal(untested.Guarded, []string{"go.mod", "sub/go.mod"}) || !slices.Equal(untested.Left, []string{"logo.png"}) {
+		t.Errorf("with the branch moved back: %v", err)
+	}
+	gitCmd(t, c.f.dir, "checkout", "-q", "-B", "main")
 	c.apply(t, "", Change{Op: "create", Path: "new/go.mod", Text: "new\n"})
 	refused("new/go.mod")
 	c.apply(t, "", Change{Op: "remove", Path: "vendor/v.go", FileTag: c.tag(t, "vendor/v.go")})

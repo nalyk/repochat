@@ -172,19 +172,29 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 			err = errors.Join(err, emptyDir(dst))
 		}
 	}()
-	// What the owner has committed since, and the session took in, is the
-	// owner's too.
-	latest := rec.Base
-	if len(pinned) > 0 {
-		out, code, err := s.owner.gitText(ctx, "merge-base", head, "refs/heads/"+rec.StartBranch)
-		if err != nil {
-			return nil, err
-		}
-		if code == 0 && objectIDRe.MatchString(out) {
-			latest = out
-		}
+	latest, err := s.latest(ctx, rec, head)
+	if err != nil {
+		return nil, err
 	}
 	return s.reader().project(ctx, pol, head, rec.Base, latest, pinned, guarded, dst)
+}
+
+// latest is the last commit of the owner's branch that the session at head
+// contains: the one it started at, until an update brings in a later one. What
+// differs from it is what a merge would bring to the owner.
+func (s *Sessions) latest(ctx context.Context, rec *sessionRecord, head string) (string, error) {
+	out, code, err := s.owner.gitText(ctx, "merge-base", head, "refs/heads/"+rec.StartBranch)
+	if err != nil {
+		return "", err
+	}
+	if code != 0 || !objectIDRe.MatchString(out) {
+		return rec.Base, nil // the branch is gone, or has another history now
+	}
+	// A branch that was moved back does not take the start from the session.
+	if ok, err := s.owner.isAncestor(ctx, rec.Base, out); err != nil || !ok {
+		return rec.Base, err
+	}
+	return out, nil
 }
 
 // Base returns a file as it was in the commit the open session started at,
@@ -312,16 +322,12 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest st
 		return nil, err
 	}
 	fixed, own := map[string]bool{}, map[string]treeEntry{}
-	var owners []map[string]treeEntry // the files of base and of latest
+	var owners map[string]treeEntry // the files of latest
 	untested := &UntestedError{}
 	// changed reports whether the session made this path what it is.
 	changed := func(rel string, now treeEntry) bool {
-		for _, files := range owners {
-			if was := files[rel]; was.oid == now.oid && was.mode == now.mode {
-				return false
-			}
-		}
-		return true
+		was := owners[rel]
+		return was.oid != now.oid || was.mode != now.mode
 	}
 	if len(pinned) > 0 {
 		now := byPath(entries)
@@ -344,15 +350,13 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest st
 			}
 		}
 		entries = kept
-		owners = append(owners, byPath(was))
 		if latest != base {
-			since, err := r.treeEntries(ctx, latest)
-			if err != nil {
+			if was, err = r.treeEntries(ctx, latest); err != nil {
 				return nil, err
 			}
-			owners = append(owners, byPath(since))
 		}
-		for _, files := range append([]map[string]treeEntry{now}, owners...) {
+		owners = byPath(was)
+		for _, files := range []map[string]treeEntry{now, owners} {
 			for rel := range files {
 				if matchAny(guarded, rel) && !matchAny(pinned, rel) && changed(rel, now[rel]) && !slices.Contains(untested.Guarded, rel) {
 					untested.Guarded = append(untested.Guarded, rel)

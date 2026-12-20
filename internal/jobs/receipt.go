@@ -69,10 +69,10 @@ func (j *Job) Receipt() string {
 	if a.Evidence == EvidencePinned {
 		line("evidence: pinned. These files are the user's, from the commit the session started at: %s", some(in.Pinned))
 		if len(in.Replaced) > 0 {
-			line("the session had changed or removed these, and the job did not see that: %s", some(in.Replaced))
+			line("since then these were changed or removed, and the job did not see that: %s", some(in.Replaced))
 		}
 		if len(in.LeftOut) > 0 {
-			line("the session had added these under the same patterns, and the job did not see them: %s", some(in.LeftOut))
+			line("since then these were added under the same patterns, and the job did not see them: %s", some(in.LeftOut))
 		}
 		line("That they were there does not show that each of them ran: the command and its output tell.")
 		line("This is evidence against mistakes and edited tests, not proof against code written to deceive: the code runs in the same process as its tests.")
