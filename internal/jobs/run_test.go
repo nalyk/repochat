@@ -510,68 +510,34 @@ func TestEvidence(t *testing.T) {
 	p.run(ask, Completed)
 }
 
-// A session cannot take a package out of "./..." by making it a module of its
-// own, or by a workspace without it: the owner's test there still runs.
-func TestPinnedTestsCannotBeSkipped(t *testing.T) {
-	need(t)
-	if testing.Short() {
-		t.Skip("compiles Go in jobs")
-	}
-	p := newProject(t, map[string]string{
-		"pkg/a/a.go":      "package a\n\nfunc N() int { return 3 }\n",
-		"pkg/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestN(t *testing.T) {\n\tif N() != 3 {\n\t\tt.Fatal(\"wrong number\")\n\t}\n}\n",
-		TasksFile:         strings.Replace(tasksToml, `["*_test.go", "/go.mod"]`, `["*_test.go"]`, 1),
-	})
-	p.edit(map[string]string{
-		"pkg/a/a.go":   "package a\n\nfunc N() int { return 4 }\n",
-		"pkg/a/go.mod": "module example.test/m/pkg/a\n\ngo 1.25\n",
-		"go.work":      "go 1.25\n\nuse ./other\n",
-		"other/go.mod": "module example.test/other\n\ngo 1.25\n",
-	})
-	ask := p.ask("test")
-	ask.Pinned = true
-	j, out := p.run(ask, Failed)
-	if left := j.Result.Inputs.LeftOut; !strings.Contains(out, "wrong number") || !slices.Equal(left, []string{"go.work", "other/go.mod", "pkg/a/go.mod"}) {
-		t.Errorf("left out %v\n%s", left, out)
-	}
-}
-
-// What the owner's tests call in vendor is the owner's too, and a change that
-// cannot be in the copy gets no pinned run.
+// A change that could keep the owner's tests from running, or that they would
+// not see, gets no pinned run.
 func TestPinnedRunCoversTheChange(t *testing.T) {
-	need(t)
-	if testing.Short() {
-		t.Skip("compiles Go in jobs")
+	p := newProject(t, map[string]string{"vendor/x/x.go": "package x\n", "internal/vendor/v.go": "package vendor\n"})
+	p.edit(map[string]string{"internal/vendor/v.go": "package vendor\n\n// edited\n"})
+	pinned := func() error {
+		ask := p.ask("test")
+		ask.Pinned = true
+		_, _, err := p.build(t.Context(), ask, t.TempDir())
+		return err
 	}
-	helper := func(body string) string {
-		return "package assert\n\nimport \"testing\"\n\nfunc Equal(t *testing.T, a, b int) {" + body + "}\n"
-	}
-	const vendored = "vendor/example.test/assert/assert.go"
-	p := newProject(t, map[string]string{
-		"go.mod":             "module example.test/m\n\ngo 1.25\n\nrequire example.test/assert v1.0.0\n",
-		"vendor/modules.txt": "# example.test/assert v1.0.0\n## explicit; go 1.25\nexample.test/assert\n",
-		vendored:             helper("\n\tif a != b {\n\t\tt.Fatal(\"not equal\")\n\t}\n"),
-		"pkg/a/a.go":         "package a\n\nvar n = 3\n\nfunc N() int { return n }\n",
-		"pkg/a/a_test.go":    "package a\n\nimport (\n\t\"testing\"\n\n\t\"example.test/assert\"\n)\n\nfunc TestN(t *testing.T) { assert.Equal(t, N(), 3) }\n",
-	})
-	ask := p.ask("test")
-	ask.Pinned = true
-	p.run(ask, Completed)
-	p.edit(map[string]string{vendored: helper(""), "pkg/a/a.go": "package a\n\nfunc N() int { return 4 }\n"})
-	ask = p.ask("test")
-	ask.Pinned = true
-	if j, out := p.run(ask, Failed); !strings.Contains(out, "not equal") || !slices.Equal(j.Result.Inputs.Replaced, []string{vendored}) {
-		t.Errorf("%+v\n%s", j.Result.Inputs, out)
-	}
-	p.edit(map[string]string{"pkg/a/z.go": "package a\n\n// " + strings.Repeat("x", 100<<10) + "\n"})
-	ask = p.ask("test")
-	ask.Pinned = true
 	var untested *repo.UntestedError
-	if _, err := p.Request(t.Context(), ask); !errors.As(err, &untested) || !slices.Equal(untested.Files, []string{"pkg/a/z.go"}) {
-		t.Errorf("a change that the job would not see: %v", err)
+	if err := pinned(); errors.As(err, &untested) {
+		t.Fatalf("an ordinary change: %v", err)
 	}
-	if _, err := p.Request(t.Context(), p.ask("test")); err != nil {
-		t.Errorf("a run that is not pinned: %v", err)
+	for _, c := range []struct {
+		rel, content  string
+		guarded, left []string
+	}{
+		{"pkg/a/go.mod", "module example.test/m/pkg/a\n", []string{"pkg/a/go.mod"}, nil},
+		{"go.work", "go 1.25\n", []string{"go.work", "pkg/a/go.mod"}, nil},
+		{"vendor/x/x.go", "package x\n\n// edited\n", []string{"go.work", "pkg/a/go.mod", "vendor/x/x.go"}, nil},
+		{"z.go", "package m\n\n// " + strings.Repeat("x", 100<<10) + "\n", []string{"go.work", "pkg/a/go.mod", "vendor/x/x.go"}, []string{"z.go"}},
+	} {
+		p.edit(map[string]string{c.rel: c.content})
+		if err := pinned(); !errors.As(err, &untested) || !slices.Equal(untested.Guarded, c.guarded) || !slices.Equal(untested.Left, c.left) {
+			t.Errorf("%s: %v", c.rel, err)
+		}
 	}
 }
 

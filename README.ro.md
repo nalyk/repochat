@@ -205,7 +205,7 @@ Cu `repochat --write --exec`, ChatGPT poate cere să ruleze comenzi pe care le-a
 argv    = ["go", "test", "-count=1", "{packages}"]   # o listă; nu există shell
 network = "none"                       # sau "job-local": un loopback propriu. Rețea reală nu există
 timeout = "10m"                        # cel mult 30m
-pinned  = ["*_test.go"]                # fișierele tale de verificare, pentru rulările fixate; go.mod, go.work și vendor li se adaugă mereu
+pinned  = ["*_test.go"]                # fișierele tale de verificare, pentru rulările fixate
 modules = "cache"                      # modulele din go.sum, din cache-ul tău de module (implicit "vendor")
 merge   = "required"                   # finish_session cere atunci o rulare fixată trecută (implicit "optional")
 
@@ -228,7 +228,7 @@ repochat doctor            # rulează un program inofensiv în sandbox și spune
 
 **Ce primește o rulare:** o copie a fișierelor din checkpoint așa cum le vede ChatGPT, deci fără fișierele reținute și cu valorile care par secrete mascate; instalarea Go, doar pentru citire; fără rețea, fără credențiale, fără alte fișiere ale tale. Tot ce scrie se șterge. Ce afișează, mascat ca fișierele, ajunge la ChatGPT.
 
-**Ce înseamnă un rezultat.** „command completed, exit 0” înseamnă doar atât, pentru că sesiunea își poate modifica propriile teste. O rulare fixată pune fișierele tale, din commitul de la care a pornit sesiunea, în locul celor din sesiune și spune „pinned checks passed”. `go.mod`, `go.work` și `vendor` sunt mereu printre ele, așa că o sesiune nu poate scoate un pachet din `./...` și nu poate schimba o aserțiune din `vendor`. Una care are nevoie de o dependență nouă pică deci rularea fixată; adaug-o tu și pornește o sesiune nouă. O rulare fixată e refuzată când un fișier schimbat de sesiune nu poate intra în copie, pentru că rezultatul nu ar spune nimic despre el. Fixează și propriile fișiere ajutătoare de test, dacă testele se bazează pe ele.
+**Ce înseamnă un rezultat.** „command completed, exit 0” înseamnă doar atât, pentru că sesiunea își poate modifica propriile teste. O rulare fixată pune fișierele tale, din commitul de la care a pornit sesiunea, în locul celor din sesiune și spune „pinned checks passed”. O rulare fixată e refuzată când sesiunea a schimbat un `go.mod`, un `go.work` sau `vendor`, pentru că ele hotărăsc care dintre testele tale rulează și ce apelează, și când un fișier schimbat de ea nu poate intra în copie: rezultatul nu ar acoperi ce îmbini. Pentru o dependență nouă, comite-o tu pe ramura ta și lasă ChatGPT să apeleze `update_session`. Sau îmbină fără verificare, cu `repochat session finish` în terminal. Fixează și propriile fișiere ajutătoare de test, dacă testele se bazează pe ele.
 
 **Limite**
 

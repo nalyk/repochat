@@ -72,32 +72,46 @@ type ProjectOptions struct {
 	// Pinned are patterns of files taken from the commit the session started
 	// at, whatever the session did to them.
 	Pinned []string
-	// PinnedToo are more such patterns, when there are any in Pinned. They may
-	// match nothing.
-	PinnedToo []string
+	// Guarded are patterns of files that decide what the pinned ones check.
+	// With Pinned, a projection is refused when the session changed one that
+	// is not itself pinned.
+	Guarded []string
 }
 
-// UntestedError refuses a projection with pinned files that would leave out
-// something the pinned files are there to check, or one of them.
+// UntestedError refuses a projection with pinned files when a run on it would
+// say nothing about something that a merge brings in. Files the owner's own
+// branch has the same way are no reason. Withheld ones are only counted.
 type UntestedError struct {
-	Files    []string // sorted; withheld ones are only counted
-	Withheld int
+	Left     []string // changed files, or pinned ones, that cannot be copied
+	Withheld int      // more of them
+	Guarded  []string // changed guarded files
+}
+
+func (e *UntestedError) none() bool {
+	return len(e.Left) == 0 && len(e.Guarded) == 0 && e.Withheld == 0
 }
 
 func (e *UntestedError) Error() string {
-	var what []string
-	if n := len(e.Files); n > 0 {
-		first := e.Files[:min(n, 10)]
-		what = append(what, fmt.Sprintf("%q", first))
-		if n > len(first) {
-			what = append(what, fmt.Sprintf("%d more", n-len(first)))
+	some := func(files []string) string {
+		first := files[:min(len(files), 10)]
+		if n := len(files) - len(first); n > 0 {
+			return fmt.Sprintf("%q and %d more", first, n)
 		}
+		return fmt.Sprintf("%q", first)
+	}
+	var b strings.Builder
+	b.WriteString("a pinned run would not cover what the session changed")
+	if len(e.Guarded) > 0 {
+		fmt.Fprintf(&b, "; it changed %s, which decide(s) what the pinned checks run", some(e.Guarded))
+	}
+	if len(e.Left) > 0 {
+		fmt.Fprintf(&b, "; %s cannot be in the job's copy (binary, too large, a line over 64 KiB, or a link to something not in the copy)", some(e.Left))
 	}
 	if e.Withheld > 0 {
-		what = append(what, fmt.Sprintf("%d withheld file(s)", e.Withheld))
+		fmt.Fprintf(&b, "; %d withheld file(s) cannot be in the job's copy", e.Withheld)
 	}
-	return "a pinned run would say nothing about " + strings.Join(what, " and ") +
-		": each is a pinned file, or was changed since the session started, and cannot be in the job's copy (binary, too large, withheld, a line over 64 KiB, or a link to something not in the copy)"
+	b.WriteString(". Undo that, or ask the user to commit it on their own branch and then call update_session; the user can also merge without the check, with `repochat session finish` in a terminal")
+	return b.String()
 }
 
 // ProjectedFile is one entry of a projection.
@@ -122,11 +136,9 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 	if err != nil {
 		return nil, err
 	}
-	var too []*Glob
-	if len(pinned) > 0 {
-		if too, err = CompileGlobs(o.PinnedToo); err != nil {
-			return nil, err
-		}
+	guarded, err := CompileGlobs(o.Guarded)
+	if err != nil {
+		return nil, err
 	}
 	if list, err := os.ReadDir(dst); err != nil || len(list) > 0 {
 		return nil, errors.Join(err, errors.New("a projection is written into an existing empty directory"))
@@ -160,7 +172,19 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 			err = errors.Join(err, emptyDir(dst))
 		}
 	}()
-	return s.reader().project(ctx, pol, head, rec.Base, pinned, too, dst)
+	// What the owner has committed since, and the session took in, is the
+	// owner's too.
+	latest := rec.Base
+	if len(pinned) > 0 {
+		out, code, err := s.owner.gitText(ctx, "merge-base", head, "refs/heads/"+rec.StartBranch)
+		if err != nil {
+			return nil, err
+		}
+		if code == 0 && objectIDRe.MatchString(out) {
+			latest = out
+		}
+	}
+	return s.reader().project(ctx, pol, head, rec.Base, latest, pinned, guarded, dst)
 }
 
 // Base returns a file as it was in the commit the open session started at,
@@ -272,20 +296,38 @@ type treeEntry struct {
 	size            int64
 }
 
+func byPath(entries []treeEntry) map[string]treeEntry {
+	m := make(map[string]treeEntry, len(entries))
+	for _, e := range entries {
+		m[e.path] = e
+	}
+	return m
+}
+
 // project copies commit's files into dst, except that those matching pinned
-// or too are base's.
-func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pinned, too []*Glob, dst string) (*Projection, error) {
+// are base's. latest is the last commit of the owner's branch in it.
+func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest string, pinned, guarded []*Glob, dst string) (*Projection, error) {
 	entries, err := r.treeEntries(ctx, commit)
 	if err != nil {
 		return nil, err
 	}
 	fixed, own := map[string]bool{}, map[string]treeEntry{}
-	before := map[string]treeEntry{} // base's files, with pinned ones only
-	all := slices.Concat(pinned, too)
+	var owners []map[string]treeEntry // the files of base and of latest
+	untested := &UntestedError{}
+	// changed reports whether the session made this path what it is.
+	changed := func(rel string, now treeEntry) bool {
+		for _, files := range owners {
+			if was := files[rel]; was.oid == now.oid && was.mode == now.mode {
+				return false
+			}
+		}
+		return true
+	}
 	if len(pinned) > 0 {
+		now := byPath(entries)
 		kept := entries[:0]
 		for _, e := range entries {
-			if matchAny(all, e.path) {
+			if matchAny(pinned, e.path) {
 				own[e.path] = e
 			} else {
 				kept = append(kept, e)
@@ -296,19 +338,33 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 			return nil, err
 		}
 		for _, e := range was {
-			before[e.path] = e
-			if matchAny(all, e.path) {
+			if matchAny(pinned, e.path) {
 				fixed[e.path] = true
 				kept = append(kept, e)
 			}
 		}
 		entries = kept
+		owners = append(owners, byPath(was))
+		if latest != base {
+			since, err := r.treeEntries(ctx, latest)
+			if err != nil {
+				return nil, err
+			}
+			owners = append(owners, byPath(since))
+		}
+		for _, files := range append([]map[string]treeEntry{now}, owners...) {
+			for rel := range files {
+				if matchAny(guarded, rel) && !matchAny(pinned, rel) && changed(rel, now[rel]) && !slices.Contains(untested.Guarded, rel) {
+					untested.Guarded = append(untested.Guarded, rel)
+				}
+			}
+		}
 	}
 	paths := make([]string, len(entries))
 	for i, e := range entries {
 		paths[i] = e.path
 	}
-	if err := pol.Prime(ctx, paths); err != nil {
+	if err := pol.Prime(ctx, append(paths, untested.Guarded...)); err != nil {
 		return nil, fmt.Errorf(".repochatignore could not be evaluated (%w); refusing to copy files without the policy it defines", err)
 	}
 	p := &Projection{Checkpoint: commit, Omitted: map[string]int{}}
@@ -319,16 +375,22 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 	}
 	// What is left out matters to a pinned run when it is one of the owner's
 	// checks, or when the session may have put something there to be missed.
-	untested := &UntestedError{}
+	untested.Guarded = slices.DeleteFunc(untested.Guarded, func(rel string) bool {
+		if pol.Check(rel) == "" {
+			return false
+		}
+		untested.Withheld++
+		return true
+	})
 	omit := func(e treeEntry, why string) {
 		p.Omitted[why]++
-		if was := before[e.path]; len(pinned) == 0 || was.oid == e.oid && was.mode == e.mode && !matchAny(pinned, e.path) {
+		if len(pinned) == 0 || !matchAny(pinned, e.path) && !changed(e.path, e) {
 			return
 		}
 		if why == OmitWithheld {
 			untested.Withheld++
 		} else {
-			untested.Files = append(untested.Files, e.path)
+			untested.Left = append(untested.Left, e.path)
 		}
 	}
 	var files, links []treeEntry
@@ -396,23 +458,22 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base string, pi
 	for _, e := range lost {
 		omit(e, OmitLink)
 	}
-	if len(untested.Files) > 0 || untested.Withheld > 0 {
-		sort.Strings(untested.Files)
+	if !untested.none() {
+		sort.Strings(untested.Left)
+		sort.Strings(untested.Guarded)
 		return nil, untested
 	}
 	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
 	p.Digest = p.digest(p.Files, pol.hash, r.red.Enabled())
 	if len(pinned) > 0 {
 		var files []ProjectedFile
-		checks := false
 		for _, f := range p.Files {
 			if fixed[f.Path] {
-				checks = checks || matchAny(pinned, f.Path)
 				files = append(files, f)
 				p.Pinned = append(p.Pinned, f.Path)
 			}
 		}
-		if !checks {
+		if len(files) == 0 {
 			return nil, errors.New("no file of the commit the session started at matches the pinned patterns")
 		}
 		p.PinnedDigest = p.digest(files, pol.hash, r.red.Enabled())
