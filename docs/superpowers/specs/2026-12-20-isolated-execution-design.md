@@ -92,6 +92,7 @@ sandbox_policy        the full policy: mounts, namespaces, Landlock and seccomp 
 runner_digest         the repochat build
 toolchain             resolved path inside the job, version and digest
 evidence              session or pinned, with the pinned files' digest
+merge                 whether the owner requires this run before a merge
 ```
 
 Fields are length-prefixed before hashing, so two different records cannot encode to the same bytes. Change any field and it is a different action that needs its own approval. In particular, a new checkpoint voids an approval given for the previous one.
@@ -150,9 +151,10 @@ The supervisor is part of the repochat process on the owner's machine. It prepar
 | `pinned` | the checkpoint with the owner's check files laid over it | "pinned checks passed" |
 
 - **Pinned files** are named in the accepted task definition, for example existing `*_test.go` files and the build files. Their content comes from the session's base commit, never from the session. They are added after the projection is built, replace whatever the session has at those paths, and have no write permission in the job. That stops a mistake, not hostile code: the job owns its copy and can change the permission. A file the session adds under a pinned pattern is left out and listed.
+- **A pinned run is refused** when its result would not cover what is merged: the session changed, added or removed a `go.mod`, a `go.work` or a file in the root `vendor` that the owner does not pin, or a file it changed cannot be in the copy. These files decide which of the owner's tests run and what they call; replacing them silently would hide the session's change from the job. "Changed" compares with one commit, the last one of the owner's branch that the session contains, so a dependency the owner commits arrives with `update_session`, and a session cannot take the owner's later change back unnoticed. The check files and tasks themselves still come from the session's base commit.
 - **The command** of a pinned task comes from the accepted definition and the pinned toolchain. It does not go through a Makefile or script that the session can edit.
 - **Every receipt** names the origin of each check, as base commit or session, the files pinned, the session files left out, and what masking removed: how many values and in which files. A check that read a masked file is marked as such.
-- **`finish_session`** shows both kinds separately. The owner may require a named pinned task before a merge, with `merge = "required"` in the task's definition; then only a `pinned` receipt for the exact checkpoint being merged counts. A `session` receipt, an older checkpoint, `lost` and `unconfirmed` do not.
+- **`finish_session`** shows one receipt for each required task, the run that satisfies it, and apart from them the latest of the other runs. The owner may require a named pinned task before a merge, with `merge = "required"` in the task's definition; then only a `pinned` receipt for the exact checkpoint being merged counts. A `session` receipt, an older checkpoint, `lost` and `unconfirmed` do not.
 
 **The limit.** Pinned tests still run in the same process as the code they test. Hostile code can exit early with 0 or tamper with the test's result. So a pinned pass is evidence against mistakes and against edited tests, not proof against code written to deceive. The receipt and the README must say so. Checks that observe the program from outside its process are stronger, and a pinned task can be one.
 
@@ -179,7 +181,7 @@ waiting ──approve──▶ approved ──spend──▶ spent ──exec─
 
 One job per session at a time. A second `run_task` is refused with the running `job_id`.
 
-The receipt is the one in the parity design, plus `session_id`, the action digest and how it was approved. The wording is fixed: "checked on a sanitized projection of checkpoint C". When values were masked, the result says how many, because masking can change an outcome. `finish_session` gives the latest receipt of each kind for the checkpoint it merges, or says that there is none.
+The receipt is the one in the parity design, plus `session_id`, the action digest and how it was approved. The wording is fixed: "checked on a sanitized projection of checkpoint C". When values were masked, the result says how many, because masking can change an outcome. `finish_session` gives the receipts named under [Evidence](#evidence-what-a-passing-job-proves) for the checkpoint it merges, or says that there are none. Repeating the call gives the same ones.
 
 ## Where it runs
 
