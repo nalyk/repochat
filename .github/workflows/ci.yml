@@ -55,9 +55,10 @@ jobs:
         with:
           go-version: stable
       # As an ordinary user: several tests are about what a user may not read.
+      # Isolated jobs cannot run in these containers; the job above tests them.
       - name: Repository and tool tests
         run: |
           useradd -m tester
           cp -r . /home/tester/src
           chown -R tester /home/tester/src
-          su tester -c "cd /home/tester/src && PATH=$(dirname "$(command -v go)"):\$PATH go test -count=1 -timeout 30m ./internal/repo/ ./internal/tools/"
+          su tester -c "cd /home/tester/src && PATH=$(dirname "$(command -v go)"):\$PATH REPOCHAT_NO_SANDBOX=1 go test -count=1 -timeout 30m ./internal/repo/ ./internal/tools/"

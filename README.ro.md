@@ -329,6 +329,7 @@ Pune tiparele între ghilimele și dă fiecăruia propriul `--deny` sau `--allow
 | `repochat files`, `tools`, `call` | ce se servește, ce instrumente primește modelul, rulezi tu un instrument |
 | `repochat log` | activitatea recentă (ce instrument, când, cât a durat) |
 | `repochat session` | sesiunea deschisă din modul de scriere; `diff`, `undo`, `finish`, `abandon` |
+| `repochat tasks`, `approve`, `jobs` | cu `--exec`: ce poate cere ChatGPT să ruleze, decizia ta pentru o rulare și ce a rulat; `jobs cancel` |
 | `repochat trust` | revizuiește `AGENTS.md` / `CLAUDE.md` și îl dă ChatGPT ca ghidare permanentă; `--status`, `--revoke`, `--release-tunnel` |
 | `repochat mcp` | serverul MCP propriu-zis (stdio) |
 | `repochat mcp-config` | configurare pentru alți clienți MCP |

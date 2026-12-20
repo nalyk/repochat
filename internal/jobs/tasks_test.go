@@ -159,7 +159,7 @@ func TestTaskDigest(t *testing.T) {
 		t.Fatal("the digest is not stable")
 	}
 	// A field added to either type has to join the digest and this list.
-	if n := reflect.TypeOf(Task{}).NumField() + reflect.TypeOf(Arg{}).NumField(); n != 8 {
+	if n := reflect.TypeOf(Task{}).NumField() + reflect.TypeOf(Arg{}).NumField(); n != 9 {
 		t.Errorf("%d fields; update Digest and this test", n)
 	}
 	for name, change := range map[string]func(*Task){
@@ -168,6 +168,7 @@ func TestTaskDigest(t *testing.T) {
 		"network": func(t *Task) { t.Network = NetworkJobLocal },
 		"timeout": func(t *Task) { t.Timeout++ },
 		"pinned":  func(t *Task) { t.Pinned = nil },
+		"merge":   func(t *Task) { t.Required = true },
 		"arg":     func(t *Task) { t.Args["y"] = t.Args["x"]; delete(t.Args, "x") },
 		"type":    func(t *Task) { t.Args["x"] = Arg{Type: "other", Default: []string{"./..."}} },
 		"default": func(t *Task) { t.Args["x"] = Arg{Type: "go-packages"} },

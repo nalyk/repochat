@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,7 +132,7 @@ func need(t *testing.T) {
 	if err == nil {
 		return
 	}
-	if os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
+	if runtime.GOOS != "linux" || os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
 		t.Skipf("NOT TESTED, isolated execution does not work here: %v", err)
 	}
 	t.Fatalf("isolated execution does not work here: %v", err)

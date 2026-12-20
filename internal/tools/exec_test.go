@@ -50,13 +50,16 @@ func execFixture(t *testing.T) (*writeFixture, *jobs.Supervisor) {
 	return f, v
 }
 
+// needExecution skips the test where isolation does not work: on a developer's
+// machine, on another system, and in the CI containers with an old git, which
+// say so with REPOCHAT_NO_SANDBOX. Anywhere else in CI it fails.
 func needExecution(t *testing.T, v *jobs.Supervisor) {
 	t.Helper()
 	err := v.Check(t.Context(), "go")
 	if err == nil {
 		return
 	}
-	if runtime.GOOS != "linux" || os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
+	if runtime.GOOS != "linux" || os.Getenv("REPOCHAT_NO_SANDBOX") != "" || os.Getenv("REPOCHAT_REQUIRE_SANDBOX") == "" && os.Getenv("CI") == "" {
 		t.Skipf("NOT TESTED, isolated execution does not work here: %v", err)
 	}
 	t.Fatal(err)

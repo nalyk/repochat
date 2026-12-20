@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -452,7 +451,6 @@ func TestEscape(t *testing.T) {
 func TestResources(t *testing.T) {
 	need(t)
 	work := t.TempDir()
-	before := jobCgroups(t)
 	job := func(limit time.Duration, args ...string) Spec {
 		s := spec(probe, work, args...)
 		s.Limits.Time = limit
@@ -522,20 +520,21 @@ func TestResources(t *testing.T) {
 			t.Error("a child outlived the job")
 		}
 	})
-	if left := jobCgroups(t, before...); len(left) != 0 {
+	if left := jobCgroups(t, os.Getpid()); len(left) != 0 {
 		t.Errorf("cgroups left behind: %v", left)
 	}
 }
 
-// jobCgroups lists the cgroups of jobs, except known ones.
-func jobCgroups(t *testing.T, known ...string) []string {
+// jobCgroups lists the cgroups of the jobs of one supervisor. Those of other
+// packages' tests, which run at the same time, are next to them.
+func jobCgroups(t *testing.T, supervisor int) []string {
 	t.Helper()
 	parent, err := delegated()
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, _ := filepath.Glob(parent + "/" + CgroupPrefix + "*")
-	return slices.DeleteFunc(all, func(dir string) bool { return slices.Contains(known, dir) })
+	all, _ := filepath.Glob(fmt.Sprintf("%s/%s%d-*", parent, CgroupPrefix, supervisor))
+	return all
 }
 
 func mark(t *testing.T) string { return fmt.Sprintf("mark-%d-%d", os.Getpid(), time.Now().UnixNano()) }
@@ -605,7 +604,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 // The job does not outlive repochat, however that ends.
 func TestSupervisorKilled(t *testing.T) {
 	need(t)
-	mark, before := mark(t), jobCgroups(t)
+	mark := mark(t)
 	cmd := exec.Command("/proc/self/exe", probe, t.TempDir(), mark)
 	cmd.Env = append(os.Environ(), "SANDBOX_TEST_SUPERVISOR=1")
 	if err := cmd.Start(); err != nil {
@@ -618,7 +617,7 @@ func TestSupervisorKilled(t *testing.T) {
 
 	// Its cgroup is left. A later job removes it once it is not new, and
 	// leaves alone one that may be about to be used.
-	left := jobCgroups(t, before...)
+	left := jobCgroups(t, cmd.Process.Pid)
 	if len(left) != 1 {
 		t.Fatalf("cgroups left: %v", left)
 	}
@@ -632,7 +631,7 @@ func TestSupervisorKilled(t *testing.T) {
 	}
 	waitFor(t, "its cgroup is removed", func() bool {
 		sweep(filepath.Dir(left[0]))
-		return len(jobCgroups(t, before...)) == 0
+		return len(jobCgroups(t, cmd.Process.Pid)) == 0
 	})
 }
 

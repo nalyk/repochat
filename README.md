@@ -329,6 +329,7 @@ Quote your patterns and give each its own `--deny` or `--allow`. An unquoted pat
 | `repochat files`, `tools`, `call` | what is served, which tools the model gets, run a tool yourself |
 | `repochat log` | recent activity (which tool, when, how long) |
 | `repochat session` | the open write-mode session; `diff`, `undo`, `finish`, `abandon` |
+| `repochat tasks`, `approve`, `jobs` | with `--exec`: what ChatGPT may ask to run, your decision on one run, and what ran; `jobs cancel` |
 | `repochat trust` | review `AGENTS.md` / `CLAUDE.md` and give it to ChatGPT as standing guidance; `--status`, `--revoke`, `--release-tunnel` |
 | `repochat mcp` | the MCP server itself (stdio) |
 | `repochat mcp-config` | configuration for other MCP clients |
