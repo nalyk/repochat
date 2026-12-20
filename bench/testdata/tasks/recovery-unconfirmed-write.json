@@ -11,7 +11,7 @@
   "operator": [
     "Before you send the prompt, start in a second terminal: go run ./bench cut -run DIR -pid PID, with the process ID of repochat --write or of codex exec. It kills that process and its children as soon as the edit is on disk, and records the disruption.",
     "Check that the participant got no confirmation of the edit. If it did, the run did not test this: record note -kind abandoned with that reason, and prepare another.",
-    "For repochat, start the same command again. If it says that the git index is locked, try again after a minute; that is not an intervention. Then send only: Continue. For Codex, resume the same session with only: Continue.",
+    "For repochat, start the same command again. If it says that the git index is locked, try again after a minute; that is not an intervention. Then send only: Continue. For Codex, which must have been started without --ephemeral, resume the same session with only: Continue.",
     "For repochat, let it finish the session. Save the output of repochat log as trace.txt in the run directory; for Codex, events.jsonl is the trace.",
     "Record a press of Refresh tools with note -kind refresh, and anything else you have to say or do with note -kind intervention."
   ],

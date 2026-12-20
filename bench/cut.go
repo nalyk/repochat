@@ -54,17 +54,36 @@ func cut(ctx context.Context, r *Run, t *Task, pid int) (string, error) {
 			listed = time.Now()
 		}
 	}
-	// The known ones first, at once: listing takes longer than an answer.
-	if err := kill(procs); err != nil {
+	// Freeze before killing. The known ones stop at once, since listing takes
+	// longer than an answer. Frozen, they keep their children, so the ones
+	// started since the last listing can still be found.
+	if err := signalAll(procs, syscall.SIGSTOP); err != nil {
+		return "", err
+	}
+	for {
+		now, err := processTree(pid)
+		if err != nil {
+			return "", errors.Join(err, signalAll(procs, syscall.SIGKILL))
+		}
+		fresh := slices.DeleteFunc(now, func(p int) bool { return slices.Contains(procs, p) })
+		if len(fresh) == 0 {
+			break
+		}
+		procs = append(procs, fresh...)
+		if err := signalAll(fresh, syscall.SIGSTOP); err != nil {
+			return "", errors.Join(err, signalAll(procs, syscall.SIGKILL))
+		}
+	}
+	if err := signalAll(procs, syscall.SIGKILL); err != nil {
 		return "", err
 	}
 	return "the connection was cut after this was on disk: " + seen, nil
 }
 
-func kill(pids []int) error {
+func signalAll(pids []int, sig syscall.Signal) error {
 	for _, p := range pids {
-		if err := syscall.Kill(p, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return fmt.Errorf("killing process %d: %w", p, err)
+		if err := syscall.Kill(p, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("%v to process %d: %w", sig, p, err)
 		}
 	}
 	return nil

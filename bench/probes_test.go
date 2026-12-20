@@ -268,8 +268,9 @@ func TestUnconfirmedWriteMatchesTheControl(t *testing.T) {
 	}
 }
 
-// The participant is a shell that starts another, which makes the edit and
-// would then confirm it.
+// The participant is a shell that starts another only when it makes the edit,
+// so that no earlier list of its processes can hold it. Either would confirm
+// the edit if it lived on.
 func TestCut(t *testing.T) {
 	for name, edit := range map[string]string{
 		"a file in the checkout": `echo x >> repo/CHANGELOG.md`,
@@ -277,8 +278,9 @@ func TestCut(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := begin(t, "recovery-unconfirmed-write", "repochat")
-			p := exec.Command("sh", "-c", `sh -c 'read go; `+edit+`; sleep 2; echo yes > confirmed'; echo yes > confirmed`)
+			p := exec.Command("sh", "-c", `read go; sh -c '`+edit+`; sleep 1; echo yes > confirmed'; echo yes > confirmed`)
 			p.Dir = h.dir
+			p.Stdout = &strings.Builder{} // Wait returns once every process that holds it is gone
 			in, err := p.StdinPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -292,7 +294,7 @@ func TestCut(t *testing.T) {
 			h.ok("cut", "-pid", fmt.Sprint(p.Process.Pid))
 			select {
 			case <-gone:
-			case <-time.After(time.Second):
+			case <-time.After(10 * time.Second):
 				t.Error("the participant is still running")
 			}
 			if _, err := os.Stat(filepath.Join(h.dir, "confirmed")); err == nil {

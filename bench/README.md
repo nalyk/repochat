@@ -69,7 +69,7 @@ codex exec --json --ephemeral --ignore-user-config --sandbox workspace-write \
   -C "$run/repo" -o "$run/answer.txt" - < "$run/prompt.txt" > "$run/events.jsonl"
 ```
 
-For `recovery-disconnect`, leave out `--ephemeral`, continue with `codex exec resume --last`, and append its events to the same file.
+For `recovery-disconnect` and `recovery-unconfirmed-write`, leave out `--ephemeral`, continue with `codex exec resume --last`, and append its events to the same file.
 
 `go run ./bench report ~/bench` prints the comparison as a table.
 
@@ -81,7 +81,7 @@ For `recovery-disconnect`, leave out `--ephemeral`, continue with `codex exec re
 go run ./bench cut -run DIR -pid PID   # in a second terminal, before you send the prompt
 ```
 
-It watches the run's repository, and kills process `PID` and everything it started as soon as a repochat checkpoint or a changed file appears. It records the disruption and what it saw. It cannot see the confirmation itself, so check that the participant got none. If it did, the run does not count as a test of this: note it as `abandoned`, with the reason.
+It watches the run's repository, and kills process `PID` and everything it started as soon as a repochat checkpoint or a changed file appears. A process that detached from its parent before that is not found. It records the disruption and what it saw. It cannot see the confirmation itself, so check that the participant got none. If it did, the run does not count as a test of this: note it as `abandoned`, with the reason.
 
 Checked on Linux against `repochat mcp --write` over stdio, without ChatGPT or the tunnel: in 20 of 20 runs the edit was saved and no answer came. After a restart the repeated call was reported as already done, and the result matched the control. Not checked yet: the same through ChatGPT, with Codex, or on macOS.
 
