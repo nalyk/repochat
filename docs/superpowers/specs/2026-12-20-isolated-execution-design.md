@@ -1,8 +1,8 @@
 # Isolated execution: design
 
-2026-12-20 · status: **reviewed by Dots, for decision by the owner** · [#9](https://github.com/nalyk/repochat/issues/9)
+2026-12-20 · status: **approved by the owner, being built** · [#9](https://github.com/nalyk/repochat/issues/9)
 
-There is no code for this yet. Two things come before it: the owner's go-ahead and answers to the [open decisions](#decisions-for-the-owner). The [entitlement test](../../design/entitlement-test.md) has no result: on 20 December 2026 the owner postponed its reduced run until launch ([#24](https://github.com/nalyk/repochat/issues/24)). Starting before it means accepting that repochat's write mode has been seen to work on one established Plus account only.
+The owner approved the work on 20 December 2026, with the [recommendations](#decisions-taken) below. The launcher is in [#31](https://github.com/nalyk/repochat/pull/31). No tool starts a job yet. The [entitlement test](../../design/entitlement-test.md) has no result: on 20 December 2026 the owner postponed its reduced run until launch ([#24](https://github.com/nalyk/repochat/issues/24)). Building before it means accepting that repochat's write mode has been seen to work on one established Plus account only.
 
 Dots reviewed the first version on 20 December 2026 and set three conditions: launch from the approved record itself, spend an approval exactly once across crashes, and keep "the command completed" apart from "the patch was checked". They are written into [Approvals](#approvals), [Evidence](#evidence-what-a-passing-job-proves) and the [tests](#tests-that-must-exist-before-it-ships).
 
@@ -227,9 +227,11 @@ A CI job that cannot create the namespaces must fail, not skip.
 - **Relying on ChatGPT's confirmations.** Measured to be absent in some runs.
 - **Binding approvals to the session branch's name.** A name moves; a commit ID does not.
 
-## Decisions for the owner
+## Decisions taken
 
-| # | Question | Recommendation |
+By the owner on 20 December 2026: the code follows the recommendations here.
+
+| # | Question | Answer |
 |---|---|---|
 | 1 | Confirm the four decisions the parity design left open: one execution mode, input equal to the model's view, no execution without namespaces, 45 s wait? | Yes to all four. |
 | 2 | Approve every run, with no standing grants in the first release? | Yes. Dots asks for the same. |
@@ -237,7 +239,7 @@ A CI job that cannot create the namespaces must fail, not skip.
 | 4 | Is the launcher in our own Go code still the choice, knowing that it needs an outside security review? | Yes, with the review as a condition for leaving "experimental". |
 | 5 | Is Linux-only acceptable for the first version? | Yes. |
 
-## Build order, once approved
+## Build order
 
 1. `session_id` on the existing tools, as an optional check.
 2. The launcher and tests 1 to 5 and 10, with no MCP tool.
