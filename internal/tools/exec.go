@@ -89,7 +89,7 @@ func (c *catalog) listTasks(ctx context.Context, a mcp.Args) (mcp.Result, error)
 		}
 		fmt.Fprintf(&b, "  network: %s; time limit: %v\n", t.Network, t.Timeout)
 		if len(t.Pinned) > 0 {
-			fmt.Fprintf(&b, "  pinned files, for pinned=true: %q. Such a run is refused once the session has changed go.mod, go.work or the vendor directory of a module\n", t.Pinned)
+			fmt.Fprintf(&b, "  pinned files, for pinned=true: %q. Such a run is refused once the session has changed go.mod, go.work or the vendor directory of a module or workspace\n", t.Pinned)
 		}
 		if t.Required {
 			b.WriteString("  finish_session requires its pinned run, without args, on the checkpoint being merged\n")

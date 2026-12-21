@@ -572,7 +572,7 @@ func TestProjectGuarded(t *testing.T) {
 		t.Errorf("one that the owner pins: %v", err)
 	}
 	// The owner commits the same, and a file that no job can have.
-	for rel, content := range map[string]string{"go.mod": "two\n", "logo.png": "\x89PNG\x00\x01", "sub/go.mod": "sub\n"} {
+	for rel, content := range map[string]string{"go.mod": "two\n", "logo.png": "\x89PNG\x00\x01", "sub/go.mod": "sub\n", "ws/go.work": "go 1.25\n"} {
 		at := filepath.Join(c.f.dir, rel)
 		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte(content), 0o644)); err != nil {
 			t.Fatal(err)
@@ -590,6 +590,10 @@ func TestProjectGuarded(t *testing.T) {
 	c.apply(t, "", Change{Op: "create", Path: "sub/vendor/v.go", Text: "package v\n"})
 	refused("sub/vendor/v.go")
 	c.apply(t, "", Change{Op: "remove", Path: "sub/vendor/v.go", FileTag: c.tag(t, "sub/vendor/v.go")})
+	// So does the vendor of a workspace, beside a go.work.
+	c.apply(t, "", Change{Op: "create", Path: "ws/vendor/w.go", Text: "package w\n"})
+	refused("ws/vendor/w.go")
+	c.apply(t, "", Change{Op: "remove", Path: "ws/vendor/w.go", FileTag: c.tag(t, "ws/vendor/w.go")})
 	// Taking back what the owner committed is a change, though it is how the
 	// session started.
 	c.apply(t, "", Change{Op: "remove", Path: "sub/go.mod", FileTag: c.tag(t, "sub/go.mod")})
