@@ -92,7 +92,7 @@ func (c *catalog) listTasks(ctx context.Context, a mcp.Args) (mcp.Result, error)
 			b.WriteString("  modules: those in go.sum of the user's last commit in this session, as far as this computer's module cache has them\n")
 		}
 		if len(t.Pinned) > 0 {
-			fmt.Fprintf(&b, "  pinned files, for pinned=true: %q. Such a run is refused once the session has changed go.mod, go.work or vendor\n", t.Pinned)
+			fmt.Fprintf(&b, "  pinned files, for pinned=true: %q. Such a run is refused once the session has changed go.mod, go.work or the vendor directory of a module\n", t.Pinned)
 		}
 		if t.Required {
 			b.WriteString("  finish_session requires its pinned run, without args, on the checkpoint being merged\n")
