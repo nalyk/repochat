@@ -76,6 +76,9 @@ type ProjectOptions struct {
 	// With Pinned, a projection is refused when the session changed one that
 	// is not itself pinned.
 	Guarded []string
+	// ModuleVendor guards the vendor directory of every Go module, the one
+	// beside a go.mod, as Guarded guards its patterns.
+	ModuleVendor bool
 }
 
 // UntestedError refuses a projection with pinned files when a run on it would
@@ -176,7 +179,7 @@ func (s *Sessions) Project(ctx context.Context, o ProjectOptions, dst string) (_
 	if err != nil {
 		return nil, err
 	}
-	return s.reader().project(ctx, pol, head, rec.Base, latest, pinned, guarded, dst)
+	return s.reader().project(ctx, pol, head, rec.Base, latest, pinned, guarded, o.ModuleVendor, dst)
 }
 
 // latest is the last commit of the owner's branch that the session at head
@@ -316,7 +319,7 @@ func byPath(entries []treeEntry) map[string]treeEntry {
 
 // project copies commit's files into dst, except that those matching pinned
 // are base's. latest is the last commit of the owner's branch in it.
-func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest string, pinned, guarded []*Glob, dst string) (*Projection, error) {
+func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest string, pinned, guarded []*Glob, moduleVendor bool, dst string) (*Projection, error) {
 	entries, err := r.treeEntries(ctx, commit)
 	if err != nil {
 		return nil, err
@@ -356,9 +359,30 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest st
 			}
 		}
 		owners = byPath(was)
+		// A vendor directory beside a go.mod, the session's or the owner's.
+		vendored := func(rel string) bool {
+			for i := 0; moduleVendor; {
+				j := strings.Index(rel[i:], "vendor/")
+				if j < 0 {
+					return false
+				}
+				at := i + j
+				if at == 0 || rel[at-1] == '/' {
+					mod := rel[:at] + "go.mod"
+					if _, ok := now[mod]; ok {
+						return true
+					}
+					if _, ok := owners[mod]; ok {
+						return true
+					}
+				}
+				i = at + 1
+			}
+			return false
+		}
 		for _, files := range []map[string]treeEntry{now, owners} {
 			for rel := range files {
-				if matchAny(guarded, rel) && !matchAny(pinned, rel) && changed(rel, now[rel]) && !slices.Contains(untested.Guarded, rel) {
+				if (matchAny(guarded, rel) || vendored(rel)) && !matchAny(pinned, rel) && changed(rel, now[rel]) && !slices.Contains(untested.Guarded, rel) {
 					untested.Guarded = append(untested.Guarded, rel)
 				}
 			}

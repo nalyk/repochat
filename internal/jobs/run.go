@@ -148,7 +148,7 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (*Action, *rep
 		if len(task.Pinned) == 0 {
 			return nil, nil, fmt.Errorf("the task %s names no pinned files, so it has no pinned run", task.Name)
 		}
-		o.Pinned, o.Guarded, evidence = task.Pinned, toolGuards[argv[0]], EvidencePinned
+		o.Pinned, o.Guarded, o.ModuleVendor, evidence = task.Pinned, toolGuards[argv[0]], argv[0] == "go", EvidencePinned
 	}
 	merge := MergeOptional
 	if task.Required && ask.Pinned {

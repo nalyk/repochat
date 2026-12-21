@@ -549,7 +549,7 @@ func TestProjectGuarded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = c.s.Project(bg, ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: pinned, Guarded: []string{"go.mod", "/vendor"}}, t.TempDir())
+		_, err = c.s.Project(bg, ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: pinned, Guarded: []string{"go.mod", "/vendor"}, ModuleVendor: true}, t.TempDir())
 		return err
 	}
 	refused := func(want ...string) {
@@ -586,6 +586,10 @@ func TestProjectGuarded(t *testing.T) {
 	if err := project("*_test.go"); err != nil {
 		t.Errorf("after the update: %v", err)
 	}
+	// sub is a module now, so its vendor decides what a task in it calls.
+	c.apply(t, "", Change{Op: "create", Path: "sub/vendor/v.go", Text: "package v\n"})
+	refused("sub/vendor/v.go")
+	c.apply(t, "", Change{Op: "remove", Path: "sub/vendor/v.go", FileTag: c.tag(t, "sub/vendor/v.go")})
 	// Taking back what the owner committed is a change, though it is how the
 	// session started.
 	c.apply(t, "", Change{Op: "remove", Path: "sub/go.mod", FileTag: c.tag(t, "sub/go.mod")})
@@ -627,7 +631,7 @@ func TestProjectGuardedNamesNothingWithheld(t *testing.T) {
 		t.Fatal(err)
 	}
 	commit(t, f.dir, "changed")
-	_, err = s.reader().project(bg, pol, gitCmd(t, f.dir, "rev-parse", "HEAD"), rec.Base, rec.Base, globs(t, "*_test.go"), globs(t, "/vendor"), t.TempDir())
+	_, err = s.reader().project(bg, pol, gitCmd(t, f.dir, "rev-parse", "HEAD"), rec.Base, rec.Base, globs(t, "*_test.go"), globs(t, "/vendor"), false, t.TempDir())
 	var untested *UntestedError
 	if !errors.As(err, &untested) || untested.Withheld == 0 || len(untested.Guarded) > 0 || strings.Contains(err.Error(), ".env") {
 		t.Errorf("%v", err)

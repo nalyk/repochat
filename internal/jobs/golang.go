@@ -31,7 +31,8 @@ var tools = map[string]func(context.Context) (*tool, error){"go": goTool}
 // program runs, and what those call, as patterns: a go.mod in a directory
 // takes it out of "./...", and so can a go.work; the functions that a test
 // compares with can be in vendor. They are not replaced, because the job
-// would then not see a change that a merge brings in.
+// would then not see a change that a merge brings in. The vendor directory
+// of a nested module is guarded too: see ProjectOptions.ModuleVendor.
 var toolGuards = map[string][]string{"go": {"go.mod", "go.work", "/vendor"}}
 
 const goRoot = "/go"
