@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		supervise(dir)
 		os.Exit(0)
 	}
+	if dir := os.Getenv("JOBS_TEST_LAUNCHER"); dir != "" {
+		launch(dir)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -36,15 +40,7 @@ func TestMain(m *testing.M) {
 // file starts, and records how it went. It kills itself at the step whose
 // number is in JOBS_TEST_KILL.
 func supervise(dir string) {
-	kill, _ := strconv.Atoi(os.Getenv("JOBS_TEST_KILL"))
-	n := 0
-	step = func(name string) {
-		if n++; n == kill {
-			fmt.Print(name)
-			syscall.Kill(os.Getpid(), syscall.SIGKILL)
-			select {}
-		}
-	}
+	killAtStep()
 	check := func(err error) {
 		if err != nil {
 			fmt.Print("refused: ", err)
@@ -66,9 +62,21 @@ func supervise(dir string) {
 	check(err)
 	step("start: after")
 	check(c.Started())
-	check(c.Finish(Result{State: Completed}))
+	check(c.Finish(Result{State: Completed, Exited: true}))
 	check(c.Close())
 	fmt.Print("finished")
+}
+
+func killAtStep() {
+	kill, _ := strconv.Atoi(os.Getenv("JOBS_TEST_KILL"))
+	n := 0
+	step = func(name string) {
+		if n++; n == kill {
+			fmt.Print(name)
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			select {}
+		}
+	}
 }
 
 func supervisor(dir, job string, env ...string) *exec.Cmd {
@@ -95,7 +103,7 @@ func openTest(t *testing.T) (*Store, string) {
 
 func waiting(t *testing.T, s *Store, op string) *Job {
 	t.Helper()
-	j, err := s.Request(op, testStored())
+	j, err := s.Request(Ask{Operation: op}, testStored(), Inputs{})
 	if err != nil || j.State != Waiting {
 		t.Fatalf("request: %+v, %v", j, err)
 	}
@@ -154,16 +162,17 @@ func TestLife(t *testing.T) {
 		t.Errorf("the claim carries %+v", c.Action)
 	}
 	wantState(t, s, j, Spent)
-	wantErr(t, c.Finish(Result{State: Completed}), "seen to start")
+	wantErr(t, c.Finish(Result{State: Completed, Exited: true}), "seen to start")
 	if err := c.Started(); err != nil {
 		t.Fatal(err)
 	}
 	wantState(t, s, j, Running)
-	wantErr(t, c.Finish(Result{State: Completed, Exit: 1}), "exit with 0")
-	if err := c.Finish(Result{State: Failed, Exit: 3}); err != nil {
+	wantErr(t, c.Finish(Result{State: Completed, Exited: true, Exit: 1}), "exit with 0")
+	wantErr(t, c.Finish(Result{State: Completed}), "exit with 0")
+	if err := c.Finish(Result{State: Failed, Exited: true, Exit: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Finish(Result{State: Completed}); !errors.Is(err, fs.ErrExist) {
+	if err := c.Finish(Result{State: Completed, Exited: true}); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("a second result: %v", err)
 	}
 	c.Close()
@@ -235,7 +244,7 @@ func TestApprovalRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(request{"op", digest(changed.Encode()), now})
+	b, _ := json.Marshal(request{Ask{Operation: "op"}, Inputs{}, digest(changed.Encode()), now})
 	if err := os.WriteFile(filepath.Join(from, requestFile), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -317,21 +326,21 @@ func TestClockRollback(t *testing.T) {
 func TestOperation(t *testing.T) {
 	s, _ := openTest(t)
 	j := waiting(t, s, "op")
-	again, err := s.Request("op", testStored())
+	again, err := s.Request(Ask{Operation: "op"}, testStored(), Inputs{})
 	if err != nil || again.ID != j.ID {
 		t.Errorf("the same operation gave %+v, %v", again, err)
 	}
 	other := testStored()
 	other.Task = "vet"
-	_, err = s.Request("op", other)
+	_, err = s.Request(Ask{Operation: "op"}, other, Inputs{})
 	wantErr(t, err, "another action")
-	_, err = s.Request("two", testStored())
+	_, err = s.Request(Ask{Operation: "two"}, testStored(), Inputs{})
 	wantErr(t, err, "one job at a time")
-	_, err = s.Request("", testStored())
+	_, err = s.Request(Ask{Operation: ""}, testStored(), Inputs{})
 	wantErr(t, err, "operation_id")
 	old := testStored()
 	old.SessionID = "aaaaaaaa"
-	_, err = s.Request("op", old)
+	_, err = s.Request(Ask{Operation: "op"}, old, Inputs{})
 	wantErr(t, err, "no full session_id")
 	jobs, err := s.List()
 	if err != nil || len(jobs) != 1 || jobs[0].ID != j.ID {
@@ -349,7 +358,7 @@ func TestCloseSession(t *testing.T) {
 	wantState(t, s, j, Denied)
 	_, err = s.Spend(sessionA, j.ID, testStored())
 	wantErr(t, err, "session has ended")
-	_, err = s.Request("two", testStored())
+	_, err = s.Request(Ask{Operation: "two"}, testStored(), Inputs{})
 	wantErr(t, err, "session has ended")
 	if _, err := s.CloseSession(sessionA); err != nil {
 		t.Errorf("a second time: %v", err)

@@ -846,6 +846,9 @@ func (l *launcher) banner() {
 	if l.sess != nil {
 		mode = "WRITE MODE"
 	}
+	if l.o.Exec {
+		mode += " + EXECUTION (experimental)"
+	}
 	c.say("%s %s · %s", c.bold("RepoChat"), versionString(), mode)
 	c.say("  repository  %s  %s", c.bold(l.r.Name), c.dim(repo.SanitizeLine(l.r.Root)))
 	serving := fmt.Sprintf("%d files", l.snap.Visible)
@@ -884,6 +887,9 @@ func (l *launcher) banner() {
 		} else {
 			c.say("  merging     nothing reaches %s until finish_session is called", repo.SanitizeLine(l.sess.StartBranch))
 		}
+	}
+	if l.o.Exec {
+		c.say("  running     the tasks you accepted (repochat tasks), each run only after: repochat approve")
 	}
 	for _, w := range append(append(append([]string{}, l.r.Warnings...), l.snap.Warnings...), l.notes...) {
 		c.warn("%s", w)

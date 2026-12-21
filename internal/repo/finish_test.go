@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -1916,5 +1918,73 @@ func TestPreWriteRefusalTexts(t *testing.T) {
 		if got := preWriteRefusal([]byte(text)); got != want {
 			t.Errorf("preWriteRefusal(%q) = %v, want %v", text, got, want)
 		}
+	}
+}
+
+// Whoever keeps something for a session hears when it ends, however it ends.
+func TestSessionEnded(t *testing.T) {
+	f := newSessionFixture(t, nil)
+	var ended []string
+	s, err := NewSessions(f.owner, SessionOptions{StateDir: f.state, Ended: func(id string) { ended = append(ended, id) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var want []string
+	start := func(fresh bool) *SessionInfo {
+		t.Helper()
+		info, err := s.Start(bg, fresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	one := start(false)
+	start(false)
+	if len(ended) > 0 {
+		t.Errorf("a resumed session ended: %v", ended)
+	}
+	two := start(true)
+	want = append(want, one.SessionID)
+	if err := s.Abandon(bg, false); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, two.SessionID)
+	three := start(false)
+	if _, err := s.Apply(bg, "", []Change{{Op: "create", Path: "new.txt", Text: "x\n"}}, "m"); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	call := Call{Op: "finish-once", Digest: "0123456789abcdef", Check: func(session, head string) error {
+		if asked++; session != three.SessionID || !objectIDRe.MatchString(head) {
+			t.Errorf("asked about %s at %s", session, head)
+		}
+		if asked == 1 {
+			return errors.New("not yet")
+		}
+		return nil
+	}}
+	before := gitCmd(t, f.dir, "rev-parse", "main")
+	if _, err := s.FinishCall(bg, call, false, ""); err == nil || !strings.Contains(err.Error(), "finish refused: not yet (nothing was changed)") {
+		t.Errorf("%v", err)
+	}
+	if gitCmd(t, f.dir, "rev-parse", "main") != before {
+		t.Error("a refused finish moved the branch")
+	}
+	for range 2 { // the second is a retry
+		if _, err := s.FinishCall(bg, call, false, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want = append(want, three.SessionID)
+	if asked != 2 || !slices.Equal(ended, want) {
+		t.Errorf("asked %d times; ended %v, want %v", asked, ended, want)
+	}
+	b, at, err := s.Next(bg, "new.txt")
+	if err != nil || string(b) != "x\n" || at != gitCmd(t, f.dir, "rev-parse", "main") {
+		t.Errorf("%q at %s, %v", b, at, err)
+	}
+	if _, _, err := s.Next(bg, "none"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%v", err)
 	}
 }

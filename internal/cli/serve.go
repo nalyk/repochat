@@ -152,7 +152,16 @@ func cmdMCP(c *console, args []string) int {
 				repo.SanitizeLine(info.Branch), repo.SanitizeLine(info.StartBranch), shortID(info.Base))
 			sink.session(note)
 		}
-		srv = newWriteServer(r, ss, s.ConfirmMerge, sink.session, opts...)
+		more, done, err := execOptions(ctx, &s, ss, sink.session, true)
+		if err != nil {
+			fmt.Fprintln(c.errw, "repochat:", repo.Sanitize(err.Error()))
+			return 1
+		}
+		defer done()
+		srv = newWriteServer(r, ss, s.ConfirmMerge, sink.session, append(opts, more...)...)
+		if s.Exec {
+			srv.Instructions += " " + tools.ExecInstructions
+		}
 	}
 	srv.Logf = stderrLogf(c.errw)
 	srv.OnEvent = sink.handle

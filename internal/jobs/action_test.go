@@ -12,13 +12,13 @@ func testAction() *Action {
 		RepoID: "r", SessionID: "s", Checkpoint: "c", Projection: "p", Task: "test", TaskDigest: "t",
 		Argv: []string{"go", "test", "./..."}, Env: []string{"HOME=/tmp/home", "LANG=C"}, Network: NetworkNone,
 		Limits: []string{"memory=1", "time=10m"}, Policy: "policy", Runner: "run", Toolchain: []string{"/go", "go1.25", "d"},
-		Evidence: EvidencePinned, Pinned: "pins",
+		Evidence: EvidencePinned, Pinned: "pins", Merge: MergeRequired,
 	}
 }
 
 func TestActionRoundTrip(t *testing.T) {
 	session := testAction()
-	session.Evidence, session.Pinned, session.Env = EvidenceSession, "", nil
+	session.Evidence, session.Pinned, session.Env, session.Merge = EvidenceSession, "", nil, MergeOptional
 	for _, a := range []*Action{testAction(), session} {
 		got, err := DecodeAction(a.Encode())
 		if err != nil || !reflect.DeepEqual(got, a) {
@@ -108,7 +108,17 @@ func TestDecodeActionRefuses(t *testing.T) {
 		}
 	}
 	a := testAction()
-	a.Evidence = EvidenceSession
+	a.Evidence, a.Pinned = EvidenceSession, ""
+	if _, err := DecodeAction(a.Encode()); err == nil || !strings.Contains(err.Error(), "required one") {
+		t.Errorf("a required session run: %v", err)
+	}
+	a = testAction()
+	a.Merge = "maybe"
+	if _, err := DecodeAction(a.Encode()); err == nil || !strings.Contains(err.Error(), "the merge") {
+		t.Errorf("another word for merge: %v", err)
+	}
+	a = testAction()
+	a.Evidence, a.Merge = EvidenceSession, MergeOptional
 	if _, err := DecodeAction(a.Encode()); err == nil || !strings.Contains(err.Error(), "pins files") {
 		t.Errorf("pinned files in a session run: %v", err)
 	}

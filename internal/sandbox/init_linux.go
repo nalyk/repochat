@@ -40,7 +40,7 @@ const (
 const (
 	requestFD = 3
 	statusFD  = 4
-	upFD      = 5 // the job only: closed once it runs
+	upFD      = 5 // the job only: a byte when it is up, another when it fails, and the end at exec
 )
 
 // This executable is also init and the job. Both are recognised by their name
@@ -54,7 +54,8 @@ func init() {
 	syscall.CloseOnExec(requestFD)
 	syscall.CloseOnExec(statusFD)
 	if os.Args[0] == jobName {
-		syscall.Close(upFD)
+		syscall.CloseOnExec(upFD)
+		syscall.Write(upFD, []byte{1})
 	}
 	requests, status := os.NewFile(requestFD, "request"), os.NewFile(statusFD, "status")
 	var req request
@@ -76,6 +77,9 @@ func init() {
 		le = &LayerError{"launcher", err}
 	}
 	json.NewEncoder(status).Encode(report{Layer: le.Layer, Error: le.Err.Error()})
+	if os.Args[0] == jobName {
+		syscall.Write(upFD, []byte{1})
+	}
 	os.Exit(1)
 }
 
@@ -105,10 +109,9 @@ func runInit(req *request, status *os.File) error {
 	}
 	syscall.Close(p[0])
 	syscall.Close(up[1])
-	if _, err := syscall.Read(up[0], make([]byte, 1)); err != nil { // its end: the job runs
-		return layer("process 1", err)
+	if n, err := readByte(up[0]); n != 1 {
+		return layer("process 1", errors.Join(err, errors.New("the job's process did not come up")))
 	}
-	syscall.Close(up[0])
 	if err := buildRoot(req); err != nil {
 		return err
 	}
@@ -131,6 +134,9 @@ func runInit(req *request, status *os.File) error {
 	for i := range 3 {
 		syscall.Close(i)
 	}
+	if n, err := readByte(up[0]); n == 0 && err == nil {
+		json.NewEncoder(status).Encode(report{Running: true})
+	}
 	for {
 		var ws syscall.WaitStatus
 		pid, err := syscall.Wait4(-1, &ws, 0, nil)
@@ -146,6 +152,14 @@ func runInit(req *request, status *os.File) error {
 		}
 		json.NewEncoder(status).Encode(rep)
 		os.Exit(0) // and the kernel kills whatever the job left running
+	}
+}
+
+func readByte(fd int) (n int, err error) {
+	for {
+		if n, err = syscall.Read(fd, make([]byte, 1)); err != syscall.EINTR {
+			return n, err
+		}
 	}
 }
 
@@ -284,7 +298,7 @@ func copyTree(from, to string) error {
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644|fi.Mode().Perm()&0o111)
+		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o444|fi.Mode().Perm()&0o311)
 		if err != nil {
 			return err
 		}

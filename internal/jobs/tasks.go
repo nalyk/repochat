@@ -1,8 +1,8 @@
 // Package jobs holds what isolated execution decides before and after a
 // program runs: which tasks the owner declared, what exactly one approval
-// covers, and that it starts at most one job. It starts nothing itself.
+// covers, and that it starts at most one job.
 //
-// EXPERIMENTAL, and not used by repochat yet. The design:
+// EXPERIMENTAL. The design:
 // docs/superpowers/specs/2026-12-20-isolated-execution-design.md.
 package jobs
 
@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nalyk/repochat/internal/repo"
 )
 
 // TasksFile is where a repository declares its tasks. It is read from the
@@ -42,10 +44,14 @@ type Task struct {
 	Argv    []string // an element "{name}" stands for the values of an argument
 	Network string
 	Timeout time.Duration
-	// Pinned are patterns of files that a pinned run takes from the commit
-	// the session started at. Without any the task has no pinned run.
+	// Pinned are patterns, as in .repochatignore, of files that a pinned run
+	// takes from the commit the session started at: "*_test.go" at any depth,
+	// "/go.mod" at the root. Without any the task has no pinned run.
 	Pinned []string
-	Args   map[string]Arg
+	// Required: finish_session merges only a checkpoint on which the pinned
+	// run of this task, with its default arguments, has completed.
+	Required bool
+	Args     map[string]Arg
 }
 
 // Arg is a typed argument of a task.
@@ -138,9 +144,20 @@ func ParseTasks(data []byte) (map[string]*Task, error) {
 				return nil, err
 			}
 			for _, p := range task.Pinned {
-				if !pinnedRe.MatchString(p) || path.Clean(p) != p || path.IsAbs(p) || strings.HasPrefix(p, "..") {
+				rel := strings.TrimPrefix(p, "/")
+				if _, err := repo.CompileGlob(p); err != nil || !pinnedRe.MatchString(p) || path.Clean(rel) != rel || path.IsAbs(rel) || strings.HasPrefix(rel, "..") {
 					return nil, fail("%q is not a pattern of files in this repository", p)
 				}
+			}
+			merge, err := one("merge", "optional")
+			if err != nil {
+				return nil, err
+			}
+			if task.Required = merge == "required"; !task.Required && merge != "optional" {
+				return nil, fail("merge is %q or %q", "optional", "required")
+			}
+			if task.Required && len(task.Pinned) == 0 {
+				return nil, fail("a task that a merge requires names its pinned files")
 			}
 			tasks[task.Name] = task
 		case len(t.name) == 4 && t.name[0] == "task" && t.name[2] == "args":
@@ -173,6 +190,9 @@ func ParseTasks(data []byte) (map[string]*Task, error) {
 		}
 	}
 	for _, t := range tasks {
+		if _, err := t.Command(nil); t.Required && err != nil {
+			return nil, fmt.Errorf("%s: task %s is required for a merge, so every argument needs a default: %w", TasksFile, t.Name, err)
+		}
 		used := map[string]bool{}
 		for _, a := range t.Argv[1:] {
 			if m := placeholder.FindStringSubmatch(a); m != nil {
@@ -234,6 +254,7 @@ func (t *Task) Digest() string {
 	e.text(t.Network)
 	e.text(t.Timeout.String())
 	e.list(t.Pinned)
+	e.text(fmt.Sprint(t.Required))
 	var names []string
 	for n := range t.Args {
 		names = append(names, n)

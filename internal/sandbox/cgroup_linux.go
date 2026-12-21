@@ -4,7 +4,6 @@ package sandbox
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -18,7 +17,8 @@ import (
 
 const cgroupMount = "/sys/fs/cgroup"
 
-// CgroupPrefix starts the name of every job's cgroup.
+// CgroupPrefix starts the name of every job's cgroup. The process id of its
+// supervisor follows.
 const CgroupPrefix = "repochat-job-"
 
 // cgroup is the control group of one job. The job cannot reach it: no cgroup
@@ -36,7 +36,7 @@ func newCgroup(l Limits) (*cgroup, error) {
 	sweep(parent)
 	var id [8]byte
 	rand.Read(id[:])
-	c := &cgroup{path: filepath.Join(parent, CgroupPrefix+hex.EncodeToString(id[:]))}
+	c := &cgroup{path: filepath.Join(parent, fmt.Sprintf("%s%d-%x", CgroupPrefix, os.Getpid(), id))}
 	if err := os.Mkdir(c.path, 0o755); err != nil {
 		return nil, err
 	}

@@ -75,7 +75,8 @@ func TestParseTasksRefuses(t *testing.T) {
 		{ok + "timeout = 10\n", "needs a string"},
 		{ok + "pinned = \"go.mod\"\n", "pinned is a list"},
 		{ok + "pinned = [\"../x\"]\n", "not a pattern"},
-		{ok + "pinned = [\"/etc/x\"]\n", "not a pattern"},
+		{ok + "pinned = [\"//x\"]\n", "not a pattern"},
+		{ok + "pinned = [\"/\"]\n", "not a pattern"},
 		{ok + "pinned = [\"a/../../x\"]\n", "not a pattern"},
 		{ok + "network = \"none\" timeout = \"1m\"\n", "more text"},
 		{"[task.A]\nargv = [\"go\"]\n", "not a name"},
@@ -158,7 +159,7 @@ func TestTaskDigest(t *testing.T) {
 		t.Fatal("the digest is not stable")
 	}
 	// A field added to either type has to join the digest and this list.
-	if n := reflect.TypeOf(Task{}).NumField() + reflect.TypeOf(Arg{}).NumField(); n != 8 {
+	if n := reflect.TypeOf(Task{}).NumField() + reflect.TypeOf(Arg{}).NumField(); n != 9 {
 		t.Errorf("%d fields; update Digest and this test", n)
 	}
 	for name, change := range map[string]func(*Task){
@@ -167,6 +168,7 @@ func TestTaskDigest(t *testing.T) {
 		"network": func(t *Task) { t.Network = NetworkJobLocal },
 		"timeout": func(t *Task) { t.Timeout++ },
 		"pinned":  func(t *Task) { t.Pinned = nil },
+		"merge":   func(t *Task) { t.Required = true },
 		"arg":     func(t *Task) { t.Args["y"] = t.Args["x"]; delete(t.Args, "x") },
 		"type":    func(t *Task) { t.Args["x"] = Arg{Type: "other", Default: []string{"./..."}} },
 		"default": func(t *Task) { t.Args["x"] = Arg{Type: "go-packages"} },
@@ -204,4 +206,27 @@ func FuzzParseTasks(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestRequiredTask(t *testing.T) {
+	const head = "[task.a]\nargv = [\"go\", \"{p}\"]\n"
+	const arg = "[task.a.args.p]\ntype = \"go-packages\"\n"
+	good := head + "pinned = [\"*_test.go\"]\nmerge = \"required\"\n" + arg + "default = \"./...\"\n"
+	tasks, err := ParseTasks([]byte(good))
+	if err != nil || !tasks["a"].Required {
+		t.Fatalf("%+v, %v", tasks["a"], err)
+	}
+	optional, err := ParseTasks([]byte(strings.Replace(good, "required", "optional", 1)))
+	if err != nil || optional["a"].Required || optional["a"].Digest() == tasks["a"].Digest() {
+		t.Errorf("%+v, %v", optional["a"], err)
+	}
+	for _, bad := range []string{
+		strings.Replace(good, "required", "yes", 1),
+		strings.Replace(good, "pinned = [\"*_test.go\"]\n", "", 1),
+		strings.Replace(good, "default = \"./...\"\n", "", 1),
+	} {
+		if _, err := ParseTasks([]byte(bad)); err == nil {
+			t.Errorf("accepted\n%s", bad)
+		}
+	}
 }

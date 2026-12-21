@@ -107,6 +107,13 @@ func cmdDoctor(c *console, args []string) int {
 		pass("MCP server", "answers in a subprocess: handshake, tool list and a tool call, legacy and 2026-07-28 protocols")
 	}
 
+	// execution: the real launcher, with a program that does nothing
+	if err := checkExecution(ctx); err != nil {
+		c.say("%s %-22s %s", c.dim("–"), "isolated execution", c.dim("does not work here, so --exec cannot run tasks; nothing else needs it: "+repo.Sanitize(err.Error())))
+	} else {
+		pass("isolated execution", "a Go program ran in the sandbox (for --write --exec, experimental)")
+	}
+
 	// helper
 	helper, source, err := findHelper()
 	helperOK := false

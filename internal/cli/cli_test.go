@@ -305,7 +305,7 @@ func (l *lockedBuffer) String() string {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(90 * time.Second) // run_task alone may wait 45
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

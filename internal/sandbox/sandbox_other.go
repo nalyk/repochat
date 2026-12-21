@@ -14,3 +14,6 @@ func Run(_ context.Context, s Spec) (*Result, error) {
 	}
 	return nil, &LayerError{"system", errors.New("isolated execution needs Linux on amd64 or arm64")}
 }
+
+// Policy is empty: nothing can be enforced here.
+func Policy(Spec) string { return "" }

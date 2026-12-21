@@ -163,7 +163,7 @@ A change set can also end a `.go` file with `{"op":"format","path":"x.go"}`. It 
 - **`operation_id`** is an optional parameter of `start_session`, `apply_changes`, `undo_to_checkpoint`, `update_session`, `finish_session` and `abandon_session`: 8 to 64 characters, letters, digits, `.`, `_` or `-`. If a result never arrives, the model calls again with the same id. A call repeated with the same id and exactly the same arguments is reported, not repeated. The same id with different arguments is refused. For a call that makes a checkpoint, the record is a trailer on its commit, `Repochat-Operation: <id> <digest>`. Start, finish and abandon keep receipts in `operations.json`, in repochat's state directory for that repository, next to `session.json`: the newest 64 are kept, and the receipt of a finish that began merging is never dropped. A receipt answers a retry only while no other session is open: an id used again in a later session is refused, never replayed into it. A finish that began merging and did not report its outcome is refused when retried, and you check your checkout by hand. A damaged `operations.json` refuses every call that carries an `operation_id`. One id names one call across all these tools: an id already used by another tool is refused, and so is an id an undo or update used even when it had nothing to do.
 - **`expected_checkpoint`** is 7 to 64 hexadecimal characters, a prefix of the session's head checkpoint. It is optional on `apply_changes`, `undo_to_checkpoint` and `update_session`, and required on `finish_session`, where the handler enforces it. When the session has moved on, the call is refused and nothing it asked for is done. Like every call, it first applies your current withholding rules to the session workspace, so a file you have just withheld leaves the workspace even then.
 - **`session_id`** is 32 hexadecimal characters that name one session and are never used again. `start_session` and `session_status` show it. It is optional on `start_session`, `apply_changes`, `undo_to_checkpoint`, `update_session`, `finish_session` and `abandon_session`. A call that names a session other than the open one is refused and changes nothing, so a conversation that is behind cannot act on a session another one started. It is not a secret and grants nothing. A session that an earlier version opened goes by its 8 characters.
-- A finished session's result names the merged revision: the session's head, and the commit the session started at. It gives the command for the full diff, `git diff <before> <commit>`, from where your branch was before the merge to where it is now; it works in your checkout after a fast-forward and after a squash. `repochat session diff` needs an open session, so the result does not point to it. It also says: "No checks were run: repochat cannot run commands yet."
+- A finished session's result names the merged revision: the session's head, and the commit the session started at. It gives the command for the full diff, `git diff <before> <commit>`, from where your branch was before the merge to where it is now; it works in your checkout after a fast-forward and after a squash. `repochat session diff` needs an open session, so the result does not point to it. It also says which checks ran on it: one receipt for each required task, and the latest other runs apart from them. Without `--exec` that is "No checks are reported: this repochat was started without --exec."
 - `repochat session diff` shows the whole session as `finish_session` would land it; `--checkpoint ID` shows one checkpoint and `--stat` only the file summary. The output is capped; when it is cut, it says so and gives the git command that shows the rest.
 - `repochat session undo <checkpoint>` asks before it acts (`--yes` skips the question). It compares the options this command runs with (exposure flags, `.repochatignore`, configuration) with those the session was last brought in line with, usually by the share; the share need not be running. When they differ, it is refused: run it with the same options as the share. Once that check has passed, an undo to the current checkpoint does nothing.
 
@@ -193,6 +193,51 @@ Each point is covered by automated tests. One of them drives every write tool wi
 - Binary files, file modes, symbolic links and submodules cannot be edited.
 
 Building needs Go 1.25 or newer, as for the rest of repochat.
+
+## Running tasks (experimental)
+
+With `repochat --write --exec`, ChatGPT can ask to run commands that you declared, such as your tests. You approve every single run in your terminal, after seeing exactly what would run. It works on Linux only, and nobody outside the project has reviewed the isolation yet: treat it as experimental.
+
+**Declare the tasks** in `.repochat/tasks.toml` and commit the file. A session cannot change it.
+
+```toml
+[task.test]
+argv    = ["go", "test", "-count=1", "{packages}"]   # a list; there is no shell
+network = "none"                       # or "job-local": a loopback of its own. There is no real network
+timeout = "10m"                        # up to 30m
+pinned  = ["*_test.go"]                # your check files, for pinned runs
+merge   = "required"                   # finish_session then wants a passed pinned run (default "optional")
+
+[task.test.args.packages]
+type    = "go-packages"                # ./..., ./dir or ./dir/...
+default = "./..."
+```
+
+**Then**, in a terminal, in the repository:
+
+```bash
+repochat tasks accept      # read the file and accept exactly its content; a changed file is asked about again
+repochat --write --exec
+repochat approve           # in a second terminal, when a job waits: what would run, then yes or no [--full]
+repochat jobs              # this repository's jobs; repochat jobs cancel <code> stops one
+repochat doctor            # runs a harmless program in the sandbox and says whether that works here
+```
+
+`approve` and `tasks accept` need a terminal, and no option answers for you. An approval covers one run of one exact command on one checkpoint, for ten minutes; if anything in it changes before the start, nothing runs. The four added tools are `list_tasks`, `run_task`, `job_status` and `cancel_job`. Press Refresh tools in ChatGPT after you add or remove `--exec`.
+
+**What a job gets:** a copy of the checkpoint's files as ChatGPT sees them, so withheld files are missing and secret-looking values are masked; the Go installation, read-only; no network, no credentials, none of your other files. Everything it writes is deleted. Its output, masked like file content, goes to ChatGPT.
+
+**What a result means.** "command completed, exit 0" means only that, because the session can edit its own tests. A pinned run puts your files, from the commit the session started at, in place of the session's, and says "pinned checks passed". A pinned run is refused when the session changed a `go.mod`, a `go.work` or the `vendor` of a module or workspace, because those decide which of your tests run and what they call, and when a file it changed cannot be in the copy: the result would not cover what you merge. For a new dependency, commit it on your branch yourself and let ChatGPT call `update_session`. Your check files and tasks still come from the commit the session started at; for newer ones, start a new session. Or merge without the check, with `repochat session finish` in a terminal. Pin your own test helpers too, if tests rely on them.
+
+**Limits**
+
+- Tasks can only run `go`. Modules have to be vendored: a job cannot download them, and cgo is off.
+- It needs unprivileged user namespaces, Landlock, seccomp and a cgroup v2 that is delegated to your user. If one is missing nothing runs; there is no weaker mode. If `doctor` says that no cgroup is delegated, start repochat with `systemd-run --user --scope repochat --write --exec`.
+- The kernel is shared with the job, so a kernel vulnerability defeats the isolation. A job can use up to 4 GiB of memory and all processors until its time limit.
+- A pinned pass is evidence against mistakes and edited tests, not proof against code written to deceive: the code runs in the same process as its tests.
+- Masked values can change how a check ends. The receipt says how many there were.
+- `finish_session` enforces `merge = "required"` only with `--exec`. In the terminal, `repochat session finish` shows the checks and warns, and you decide.
+- Jobs and their output stay in repochat's state directory until 30 days after their session ended.
 
 ## Owner guidance (experimental)
 
@@ -284,6 +329,7 @@ Quote your patterns and give each its own `--deny` or `--allow`. An unquoted pat
 | `repochat files`, `tools`, `call` | what is served, which tools the model gets, run a tool yourself |
 | `repochat log` | recent activity (which tool, when, how long) |
 | `repochat session` | the open write-mode session; `diff`, `undo`, `finish`, `abandon` |
+| `repochat tasks`, `approve`, `jobs` | with `--exec`: what ChatGPT may ask to run, your decision on one run, and what ran; `jobs cancel` |
 | `repochat trust` | review `AGENTS.md` / `CLAUDE.md` and give it to ChatGPT as standing guidance; `--status`, `--revoke`, `--release-tunnel` |
 | `repochat mcp` | the MCP server itself (stdio) |
 | `repochat mcp-config` | configuration for other MCP clients |

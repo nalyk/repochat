@@ -10,13 +10,20 @@ Proiect: [`nalyk/repochat`](https://github.com/nalyk/repochat)
 
 - Un repochat oprit brusc în timpul unei modificări lasă blocat indexul git al sesiunii. Următoarea pornire cu `--write` așteaptă acum, cel mult un minut, până când lock-ul poate fi considerat abandonat, spune asta și pornește singură. Înainte refuza, iar cu un spațiu de lucru curat dădea o eroare git neexplicată. Un lock mai nou de un minut nu este șters niciodată.
 
+## Nelansat: `.repochat/` este protejat
+
+- O sesiune nu mai poate crea sau schimba nimic în `.repochat/`. Acolo proprietarul va declara ce sarcini poate rula execuția izolată.
+
+## Nelansat: rularea sarcinilor (experimental)
+
+- Cu `--write --exec`, doar pe Linux, ChatGPT poate cere să ruleze sarcinile declarate în `.repochat/tasks.toml`, după ce proprietarul acceptă exact acel fișier cu `repochat tasks accept`. Fiecare rulare se aprobă separat, în terminal, cu `repochat approve`; nu există `--yes` și niciun instrument nu poate aproba. Rularea primește o copie mascată a checkpointului, fără rețea, fără credențiale și fără alte fișiere. Dacă lipsește un strat de izolare, nu rulează nimic.
+- Instrumente noi, doar cu `--exec`: `list_tasks`, `run_task`, `job_status`, `cancel_job`. Comenzi noi: `repochat tasks`, `repochat approve`, `repochat jobs`. `repochat doctor` încearcă izolarea cu un program inofensiv.
+- Chitanța separă „command completed, exit 0” de „pinned checks passed”, care înseamnă că au rulat fișierele de verificare ale proprietarului. O sarcină cu `merge = "required"` face ca `finish_session` să refuze un checkpoint fără o rulare fixată trecută.
+- Limite: doar `go`, cu modulele în `vendor`. Izolarea nu a avut încă o verificare din afara proiectului.
+
 ## Nelansat: identitatea sesiunii
 
 - Fiecare sesiune are un `session_id` de 128 de biți aleatori, arătat de `start_session` și `session_status`. Apelurile care schimbă ceva îl pot primi; dacă numește altă sesiune decât cea deschisă, apelul este refuzat și nu schimbă nimic. Numele ramurilor rămân ca înainte, iar o sesiune deschisă de o versiune anterioară merge mai departe. După actualizare, apasă Refresh tools în ChatGPT ca parametrul să apară.
-
-## Nelansat: `.repochat/` este protejat
-
-- O sesiune nu mai poate crea sau schimba nimic în `.repochat/`. Acolo proprietarul va declara ce sarcini poate rula execuția izolată, care nu există încă.
 
 ## Nelansat: instalarea
 

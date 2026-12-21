@@ -242,7 +242,7 @@ func TestProject(t *testing.T) {
 	}
 	before := wsState(t, ws.Root)
 	dst := t.TempDir()
-	p, err := s.Project(bg, info.Head, dst)
+	p, err := s.Project(bg, ProjectOptions{Checkpoint: info.Head}, dst)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,17 +271,17 @@ func TestProject(t *testing.T) {
 	}
 
 	// The same again gives the same digest, whatever changed around it.
-	again, err := s.Project(bg, info.Head, t.TempDir())
+	again, err := s.Project(bg, ProjectOptions{Checkpoint: info.Head}, t.TempDir())
 	if err != nil || again.Digest != p.Digest {
 		t.Errorf("a second copy: %v, %v; the first was %s", again, err, p.Digest)
 	}
 	// A directory with something in it is left alone.
-	if _, err := s.Project(bg, info.Head, dst); err == nil || !maps.Equal(tree(t, dst), want) {
+	if _, err := s.Project(bg, ProjectOptions{Checkpoint: info.Head}, dst); err == nil || !maps.Equal(tree(t, dst), want) {
 		t.Errorf("wrote into a directory that was not empty: %v", err)
 	}
 	for _, bad := range []string{"", "HEAD", info.Head[:12], strings.Repeat("0", 40), gitCmd(t, f.dir, "rev-parse", "HEAD~1")} {
 		empty := t.TempDir()
-		if _, err := s.Project(bg, bad, empty); err == nil || len(tree(t, empty)) != 0 {
+		if _, err := s.Project(bg, ProjectOptions{Checkpoint: bad}, empty); err == nil || len(tree(t, empty)) != 0 {
 			t.Errorf("checkpoint %q: %v", bad, err)
 		}
 	}
@@ -294,7 +294,7 @@ func TestProjectionDigest(t *testing.T) {
 	seen := map[string]string{}
 	project := func(what string) *Projection {
 		t.Helper()
-		p, err := c.s.Project(bg, c.head(t), t.TempDir())
+		p, err := c.s.Project(bg, ProjectOptions{Checkpoint: c.head(t)}, t.TempDir())
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
@@ -308,7 +308,7 @@ func TestProjectionDigest(t *testing.T) {
 	old := c.head(t)
 	c.replaceLine(t, "a.txt", 1, "A")
 	project("an edited file")
-	if _, err := c.s.Project(bg, old, t.TempDir()); err == nil || !strings.Contains(err.Error(), "the session moved") {
+	if _, err := c.s.Project(bg, ProjectOptions{Checkpoint: old}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "the session moved") {
 		t.Errorf("an earlier checkpoint: %v", err)
 	}
 	write(t, c.f.dir, ".repochatignore", "b.txt\n")
@@ -328,11 +328,133 @@ func TestProjectionFailsWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if p, err := s.Project(bg, info.Head, dst); err == nil || p != nil {
+	if p, err := s.Project(bg, ProjectOptions{Checkpoint: info.Head}, dst); err == nil || p != nil {
 		t.Errorf("a missing file was not noticed: %+v", p)
 	}
 	if left := tree(t, dst); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// Pinned files are the owner's, whatever the session did to its own.
+func TestProjectPinned(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{
+		"a.go": "package a\n", "a_test.go": "strict\n", "b_test.go": "kept\n", "gone_test.go": "also strict\n",
+		"sub/c_test.go": "t=" + fakeToken + "\n", ".env_test.go": "CANARY\n", "go.mod": "module a\n",
+	}, nil)
+	base := c.head(t)
+	_, info, err := c.s.Base(bg, "", "go.mod")
+	if err != nil || info != base {
+		t.Fatalf("base %s, %v", info, err)
+	}
+	c.replaceLine(t, "a_test.go", 1, "weak")
+	c.replaceLine(t, "a.go", 1, "package b")
+	for _, ch := range []Change{{Op: "create", Path: "new_test.go", Text: "package a\n"}, {Op: "create", Path: "go.sum", Text: "x\n"}} {
+		if _, err := c.s.Apply(bg, "", []Change{ch}, "add"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cur, err := c.s.Current(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ProjectOptions{Session: cur.SessionID, Checkpoint: c.head(t), Pinned: []string{"*_test.go", "/go.mod"}}
+	dst := t.TempDir()
+	p, err := c.s.Project(bg, o, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tree(t, dst)
+	for rel, want := range map[string]string{
+		"a.go": "package b\n", "a_test.go": "strict\n", "b_test.go": "kept\n", "gone_test.go": "also strict\n",
+		"sub/c_test.go": "t=[REDACTED:github-token]\n", "go.mod": "module a\n", "go.sum": "x\n",
+	} {
+		if got[rel] != want {
+			t.Errorf("%s holds %q, want %q", rel, got[rel], want)
+		}
+	}
+	if _, there := got["new_test.go"]; there || len(got) != len(p.Files) {
+		t.Errorf("the copy holds %q", got)
+	}
+	if !slices.Equal(p.Replaced, []string{"a_test.go"}) || !slices.Equal(p.LeftOut, []string{"new_test.go"}) {
+		t.Errorf("replaced %q, left out %q", p.Replaced, p.LeftOut)
+	}
+	if want := []string{"a_test.go", "b_test.go", "go.mod", "gone_test.go", "sub/c_test.go"}; !slices.Equal(withoutEnv(p.Pinned), want) {
+		t.Errorf("pinned %q, want %q", p.Pinned, want)
+	}
+	for rel, writable := range map[string]bool{"a_test.go": false, "go.mod": false, "a.go": true, "go.sum": true} {
+		fi, err := os.Stat(filepath.Join(dst, rel))
+		if err != nil || fi.Mode().Perm()&0o200 != 0 != writable {
+			t.Errorf("%s: %v, %v", rel, fi.Mode(), err)
+		}
+	}
+
+	// Without pins the session's own files are there, under another digest.
+	plain, err := c.s.Project(bg, ProjectOptions{Checkpoint: o.Checkpoint}, t.TempDir())
+	if err != nil || plain.Digest == p.Digest || plain.PinnedDigest != "" || plain.Pinned != nil {
+		t.Errorf("without pins: %+v, %v", plain, err)
+	}
+	// An edit outside the patterns changes the copy and not the pins.
+	c.replaceLine(t, "a.go", 1, "package c")
+	o.Checkpoint = c.head(t)
+	next, err := c.s.Project(bg, o, t.TempDir())
+	if err != nil || next.PinnedDigest != p.PinnedDigest || next.Digest == p.Digest {
+		t.Errorf("after an edit: %+v, %v", next, err)
+	}
+
+	o.Pinned = []string{"nothing/*"}
+	if _, err := c.s.Project(bg, o, t.TempDir()); err == nil {
+		t.Error("pins that match nothing were accepted")
+	}
+	o.Pinned, o.Session = nil, strings.Repeat("0", 32)
+	if _, err := c.s.Project(bg, o, t.TempDir()); err == nil || !strings.Contains(err.Error(), "another session is open") {
+		t.Errorf("another session: %v", err)
+	}
+}
+
+func withoutEnv(l []string) []string {
+	return slices.DeleteFunc(slices.Clone(l), func(s string) bool { return strings.HasPrefix(s, ".env") })
+}
+
+// Base reads the commit the session started at, not what it or the owner
+// changed since.
+func TestBase(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "one\n", ".env": "CANARY\n", "d/x": "x\n"}, nil)
+	base := c.head(t)
+	c.replaceLine(t, "a.txt", 1, "two")
+	write(t, c.f.dir, "a.txt", "three\n")
+	commit(t, c.f.dir, "the owner goes on")
+	if b, at, err := c.s.Base(bg, "", "a.txt"); err != nil || string(b) != "one\n" || at != base {
+		t.Errorf("%q at %s, %v", b, at, err)
+	}
+	if _, _, err := c.s.Base(bg, "", "none"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing file: %v", err)
+	}
+	for _, rel := range []string{".env", "d"} {
+		if b, _, err := c.s.Base(bg, "", rel); err == nil || errors.Is(err, fs.ErrNotExist) || b != nil {
+			t.Errorf("%s: %q, %v", rel, b, err)
+		}
+	}
+	if _, _, err := c.s.Base(bg, strings.Repeat("0", 32), "a.txt"); err == nil || !strings.Contains(err.Error(), "another session is open") {
+		t.Errorf("another session: %v", err)
+	}
+}
+
+func TestMaskOutput(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a.txt": "one\n"}, nil)
+	in := "ok\r\nt=" + fakeToken + "\n" + fakeKey + "\nbad \xff byte\n" + strings.Repeat("x", 70<<10) + fakeToken + "\nlast"
+	out, masked, err := c.s.MaskOutput(bg, []byte(in))
+	if err != nil || masked < 2 {
+		t.Fatalf("%d masked, %v", masked, err)
+	}
+	s := string(out)
+	if strings.Contains(s, "ghp_") || strings.Contains(s, "MIIE") || len(s) > 2000 {
+		t.Errorf("shown: %.2000q", s)
+	}
+	for _, want := range []string{"ok\n", "bad \ufffd byte\n", "too long to check", "last\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in %.2000q", want, s)
+		}
 	}
 }
 
@@ -373,7 +495,7 @@ func TestProjectionLinksStayInside(t *testing.T) {
 	if err := errors.Join(os.Mkdir(dst, 0o755), os.WriteFile(filepath.Join(outside, "victim"), []byte("CANARY"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Project(bg, info.Head, dst); err != nil {
+	if _, err := s.Project(bg, ProjectOptions{Checkpoint: info.Head}, dst); err != nil {
 		t.Fatal(err)
 	}
 	for name, l := range links {
@@ -385,5 +507,137 @@ func TestProjectionLinksStayInside(t *testing.T) {
 				t.Errorf("%s leads to %s, %v", name, real, err)
 			}
 		}
+	}
+}
+
+// With pins, a projection is refused when it would miss a change or a check,
+// and not for what was there before.
+func TestProjectPinnedMisses(t *testing.T) {
+	long := strings.Repeat("x", 100<<10) + "\n"
+	f := newSessionFixture(t, map[string]string{
+		"a_test.go": "check\n", "old.txt": long, "old.bin": "\x00\x01", "vendor/old.txt": long, "big_check": long,
+	})
+	s, info := f.start(t, Options{})
+	o := ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: []string{"*_test.go"}, Guarded: []string{"/vendor"}}
+	p, err := s.Project(bg, o, t.TempDir())
+	if err != nil || p.Omitted[OmitLongLine] != 3 || p.Omitted[OmitBinary] != 1 {
+		t.Fatalf("unchanged files: %+v, %v", p, err)
+	}
+	o.Pinned = append(o.Pinned, "big_check")
+	var missed *UntestedError
+	dst := t.TempDir()
+	if _, err := s.Project(bg, o, dst); !errors.As(err, &missed) || !slices.Equal(missed.Left, []string{"big_check"}) {
+		t.Errorf("a check that cannot be copied: %v", err)
+	}
+	if left := tree(t, dst); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+// A guarded file that the session added, changed or removed refuses the run.
+// One that came from the owner's branch does not, nor does what cannot be
+// copied from there.
+func TestProjectGuarded(t *testing.T) {
+	c := newApplyFixture(t, map[string]string{"a_test.go": "check\n", "go.mod": "one\n", "vendor/v.go": "older\n", "in/vendor/x.go": "x\n", "a.go": "a\n"}, func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "vendor/v.go"), []byte("v\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	project := func(pinned ...string) error {
+		t.Helper()
+		info, err := c.s.Current(bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.s.Project(bg, ProjectOptions{Session: info.SessionID, Checkpoint: info.Head, Pinned: pinned, Guarded: []string{"go.mod", "/vendor"}, ModuleVendor: true}, t.TempDir())
+		return err
+	}
+	refused := func(want ...string) {
+		t.Helper()
+		var untested *UntestedError
+		if err := project("*_test.go"); !errors.As(err, &untested) || !slices.Equal(untested.Guarded, want) || len(untested.Left) > 0 {
+			t.Errorf("want %q refused: %v", want, err)
+		}
+		if err := project(); err != nil {
+			t.Errorf("without pins: %v", err)
+		}
+	}
+	c.replaceLine(t, "in/vendor/x.go", 1, "y")
+	if err := project("*_test.go"); err != nil {
+		t.Errorf("a directory that only has the name: %v", err)
+	}
+	c.replaceLine(t, "go.mod", 1, "two")
+	refused("go.mod")
+	if err := project("*_test.go", "/go.mod"); err != nil {
+		t.Errorf("one that the owner pins: %v", err)
+	}
+	// The owner commits the same, and a file that no job can have.
+	for rel, content := range map[string]string{"go.mod": "two\n", "logo.png": "\x89PNG\x00\x01", "sub/go.mod": "sub\n", "ws/go.work": "go 1.25\n"} {
+		at := filepath.Join(c.f.dir, rel)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte(content), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit(t, c.f.dir, "the owner's")
+	refused("go.mod")
+	if _, err := c.s.Update(bg); err != nil {
+		t.Fatal(err)
+	}
+	if err := project("*_test.go"); err != nil {
+		t.Errorf("after the update: %v", err)
+	}
+	// sub is a module now, so its vendor decides what a task in it calls.
+	c.apply(t, "", Change{Op: "create", Path: "sub/vendor/v.go", Text: "package v\n"})
+	refused("sub/vendor/v.go")
+	c.apply(t, "", Change{Op: "remove", Path: "sub/vendor/v.go", FileTag: c.tag(t, "sub/vendor/v.go")})
+	// So does the vendor of a workspace, beside a go.work.
+	c.apply(t, "", Change{Op: "create", Path: "ws/vendor/w.go", Text: "package w\n"})
+	refused("ws/vendor/w.go")
+	c.apply(t, "", Change{Op: "remove", Path: "ws/vendor/w.go", FileTag: c.tag(t, "ws/vendor/w.go")})
+	// Taking back what the owner committed is a change, though it is how the
+	// session started.
+	c.apply(t, "", Change{Op: "remove", Path: "sub/go.mod", FileTag: c.tag(t, "sub/go.mod")})
+	refused("sub/go.mod")
+	c.apply(t, "", Change{Op: "create", Path: "sub/go.mod", Text: "sub\n"})
+	c.replaceLine(t, "go.mod", 1, "one")
+	refused("go.mod")
+	c.replaceLine(t, "go.mod", 1, "two")
+	if err := project("*_test.go"); err != nil {
+		t.Errorf("as the owner has it again: %v", err)
+	}
+	// With the branch moved back past it, the start is what counts.
+	gitCmd(t, c.f.dir, "checkout", "-q", "--detach")
+	gitCmd(t, c.f.dir, "branch", "-f", "main", "HEAD~2")
+	var untested *UntestedError
+	if err := project("*_test.go"); !errors.As(err, &untested) || !slices.Equal(untested.Guarded, []string{"go.mod", "sub/go.mod"}) || !slices.Equal(untested.Left, []string{"logo.png"}) {
+		t.Errorf("with the branch moved back: %v", err)
+	}
+	gitCmd(t, c.f.dir, "checkout", "-q", "-B", "main")
+	c.apply(t, "", Change{Op: "create", Path: "new/go.mod", Text: "new\n"})
+	refused("new/go.mod")
+	c.apply(t, "", Change{Op: "remove", Path: "vendor/v.go", FileTag: c.tag(t, "vendor/v.go")})
+	refused("new/go.mod", "vendor/v.go")
+}
+
+// A withheld file that is guarded is counted and never named.
+func TestProjectGuardedNamesNothingWithheld(t *testing.T) {
+	f := newSessionFixture(t, map[string]string{"a_test.go": "check\n", "vendor/.env": "A=1\n"})
+	s, info := f.start(t, Options{})
+	rec, err := s.ensureNamed(bg, info.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, err := s.policy(bg, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "vendor/.env"), []byte("A=2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, f.dir, "changed")
+	_, err = s.reader().project(bg, pol, gitCmd(t, f.dir, "rev-parse", "HEAD"), rec.Base, rec.Base, globs(t, "*_test.go"), globs(t, "/vendor"), false, t.TempDir())
+	var untested *UntestedError
+	if !errors.As(err, &untested) || untested.Withheld == 0 || len(untested.Guarded) > 0 || strings.Contains(err.Error(), ".env") {
+		t.Errorf("%v", err)
 	}
 }
