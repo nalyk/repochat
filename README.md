@@ -206,6 +206,7 @@ argv    = ["go", "test", "-count=1", "{packages}"]   # a list; there is no shell
 network = "none"                       # or "job-local": a loopback of its own. There is no real network
 timeout = "10m"                        # up to 30m
 pinned  = ["*_test.go"]                # your check files, for pinned runs
+modules = "cache"                      # modules of go.sum, from your module cache (default "vendor")
 merge   = "required"                   # finish_session then wants a passed pinned run (default "optional")
 
 [task.test.args.packages]
@@ -231,7 +232,7 @@ repochat doctor            # runs a harmless program in the sandbox and says whe
 
 **Limits**
 
-- Tasks can only run `go`. Modules have to be vendored: a job cannot download them, and cgo is off.
+- Tasks can only run `go`, and cgo is off. A job cannot download modules. They are vendored, or with `modules = "cache"` they come from your module cache: only the versions in `go.sum` of your last commit that the session contains, so a session cannot add one, and yours arrive with `update_session`. If one is missing there, run `go mod download`. repochat keeps a copy, up to 1 GiB for each set of modules, until 30 days after its last use. A job can print what it reads to ChatGPT, the source of private modules included. `repochat approve` names the modules that are new since your last approved run, and all of them with `--full`; ChatGPT gets only their number. `go.sum` files in subdirectories and `go.work.sum` are not read.
 - It needs unprivileged user namespaces, Landlock, seccomp and a cgroup v2 that is delegated to your user. If one is missing nothing runs; there is no weaker mode. If `doctor` says that no cgroup is delegated, start repochat with `systemd-run --user --scope repochat --write --exec`.
 - The kernel is shared with the job, so a kernel vulnerability defeats the isolation. A job can use up to 4 GiB of memory and all processors until its time limit.
 - A pinned pass is evidence against mistakes and edited tests, not proof against code written to deceive: the code runs in the same process as its tests.

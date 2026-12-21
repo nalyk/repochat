@@ -80,6 +80,9 @@ func (j *Job) Receipt() string {
 		line("evidence: session. The session's own tests and build files ran, and it can edit them.")
 	}
 	line("files in the copy: %d", in.Files)
+	for i := 4; i+3 < len(a.Toolchain); i += 4 {
+		line("also there, read-only: %s", a.Toolchain[i+2])
+	}
 	if in.Masked > 0 {
 		line("MASKED: %d secret-looking value(s) in %d file(s) were replaced in the copy, which can change the outcome", in.Masked, in.MaskedFiles)
 	}

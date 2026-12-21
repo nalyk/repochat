@@ -89,6 +89,8 @@ func TestParseTasksRefuses(t *testing.T) {
 		{"[task.a]\nargv = [\"go\", \"-run={x}\"]\n", "stands alone"},
 		{"[task.a]\nargv = [\"go\", \"{x}\"]\n[task.a.args.x]\ntype = \"any\"\n", "not a type"},
 		{"[task.a]\nargv = [\"go\", \"{x}\"]\n[task.a.args.x]\ntype = \"go-packages\"\ndefault = \"-exec=sh\"\n", "default"},
+		{"[task.a]\nargv = [\"go\"]\nmodules = \"proxy\"\n", "modules is"},
+		{"[task.a]\nargv = [\"make\"]\nmodules = \"cache\"\n", "runs go"},
 		{strings.Repeat("#", maxTasksFile+1), "larger"},
 	} {
 		tasks, err := ParseTasks([]byte(c.src))
@@ -159,7 +161,7 @@ func TestTaskDigest(t *testing.T) {
 		t.Fatal("the digest is not stable")
 	}
 	// A field added to either type has to join the digest and this list.
-	if n := reflect.TypeOf(Task{}).NumField() + reflect.TypeOf(Arg{}).NumField(); n != 9 {
+	if n := reflect.TypeOf(Task{}).NumField() + reflect.TypeOf(Arg{}).NumField(); n != 10 {
 		t.Errorf("%d fields; update Digest and this test", n)
 	}
 	for name, change := range map[string]func(*Task){
@@ -169,6 +171,7 @@ func TestTaskDigest(t *testing.T) {
 		"timeout": func(t *Task) { t.Timeout++ },
 		"pinned":  func(t *Task) { t.Pinned = nil },
 		"merge":   func(t *Task) { t.Required = true },
+		"modules": func(t *Task) { t.Modules = true },
 		"arg":     func(t *Task) { t.Args["y"] = t.Args["x"]; delete(t.Args, "x") },
 		"type":    func(t *Task) { t.Args["x"] = Arg{Type: "other", Default: []string{"./..."}} },
 		"default": func(t *Task) { t.Args["x"] = Arg{Type: "go-packages"} },

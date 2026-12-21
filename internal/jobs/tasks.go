@@ -51,7 +51,10 @@ type Task struct {
 	// Required: finish_session merges only a checkpoint on which the pinned
 	// run of this task, with its default arguments, has completed.
 	Required bool
-	Args     map[string]Arg
+	// Modules: the job gets the modules that go.sum names, from this
+	// computer's module cache. Without it only vendor has any.
+	Modules bool
+	Args    map[string]Arg
 }
 
 // Arg is a typed argument of a task.
@@ -159,6 +162,16 @@ func ParseTasks(data []byte) (map[string]*Task, error) {
 			if task.Required && len(task.Pinned) == 0 {
 				return nil, fail("a task that a merge requires names its pinned files")
 			}
+			modules, err := one("modules", "vendor")
+			if err != nil {
+				return nil, err
+			}
+			if task.Modules = modules == "cache"; !task.Modules && modules != "vendor" {
+				return nil, fail("modules is %q or %q", "vendor", "cache")
+			}
+			if task.Modules && task.Argv[0] != "go" {
+				return nil, fail("modules is for a task that runs go")
+			}
 			tasks[task.Name] = task
 		case len(t.name) == 4 && t.name[0] == "task" && t.name[2] == "args":
 			task := tasks[t.name[1]]
@@ -255,6 +268,7 @@ func (t *Task) Digest() string {
 	e.text(t.Timeout.String())
 	e.list(t.Pinned)
 	e.text(fmt.Sprint(t.Required))
+	e.text(fmt.Sprint(t.Modules))
 	var names []string
 	for n := range t.Args {
 		names = append(names, n)

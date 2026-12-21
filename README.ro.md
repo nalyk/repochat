@@ -206,6 +206,7 @@ argv    = ["go", "test", "-count=1", "{packages}"]   # o listă; nu există shel
 network = "none"                       # sau "job-local": un loopback propriu. Rețea reală nu există
 timeout = "10m"                        # cel mult 30m
 pinned  = ["*_test.go"]                # fișierele tale de verificare, pentru rulările fixate
+modules = "cache"                      # modulele din go.sum, din cache-ul tău de module (implicit "vendor")
 merge   = "required"                   # finish_session cere atunci o rulare fixată trecută (implicit "optional")
 
 [task.test.args.packages]
@@ -231,7 +232,7 @@ repochat doctor            # rulează un program inofensiv în sandbox și spune
 
 **Limite**
 
-- Sarcinile pot rula doar `go`. Modulele trebuie să fie în `vendor`: o rulare nu le poate descărca, iar cgo e oprit.
+- Sarcinile pot rula doar `go`, iar cgo e oprit. O rulare nu poate descărca module. Ele stau în `vendor` sau, cu `modules = "cache"`, vin din cache-ul tău de module: doar versiunile din `go.sum` al ultimului tău commit pe care îl conține sesiunea, deci o sesiune nu poate adăuga una, iar ale tale ajung cu `update_session`. Dacă lipsește vreuna, rulează `go mod download`. repochat păstrează o copie, de cel mult 1 GiB pentru fiecare set de module, până la 30 de zile după ultima folosire. O rulare poate trimite la ChatGPT tot ce citește, inclusiv sursa modulelor private. `repochat approve` îți arată modulele noi față de ultima rulare aprobată, iar cu `--full` pe toate; ChatGPT primește doar numărul lor. Fișierele `go.sum` din subdirectoare și `go.work.sum` nu sunt citite.
 - E nevoie de user namespaces fără privilegii, Landlock, seccomp și un cgroup v2 delegat utilizatorului tău. Dacă lipsește unul, nu rulează nimic; nu există un mod mai slab. Dacă `doctor` spune că niciun cgroup nu e delegat, pornește repochat cu `systemd-run --user --scope repochat --write --exec`.
 - Kernelul e comun cu rularea, deci o vulnerabilitate de kernel trece de izolare. O rulare poate folosi până la 4 GiB de memorie și toate procesoarele, până la limita ei de timp.
 - O rulare fixată care trece e o dovadă împotriva greșelilor și a testelor modificate, nu împotriva unui cod scris ca să înșele: codul rulează în același proces cu testele lui.

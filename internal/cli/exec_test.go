@@ -252,3 +252,93 @@ func TestFinishInTheTerminal(t *testing.T) {
 		t.Errorf("%d\n%s", code, out)
 	}
 }
+
+// A module that takes the place of another leaves their number as it was: the
+// owner sees its name when asked to approve, and ChatGPT does not.
+func TestApproveNamesNewModules(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("jobs need Linux")
+	}
+	e := setup(t, "")
+	cache := t.TempDir()
+	t.Setenv("GOMODCACHE", cache)
+	at := filepath.Join(cache, "cache", "download", "example.test", "private", "@v")
+	if err := os.MkdirAll(at, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"v1.0.0.mod", "v1.0.0.zip", "v1.1.0.mod", "v1.1.0.zip"} {
+		if err := os.WriteFile(filepath.Join(at, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum := func(version string) {
+		t.Helper()
+		line := "example.test/private " + version
+		if err := os.WriteFile(filepath.Join(e.repo, "go.sum"), []byte(line+" h1:x=\n"+line+"/go.mod h1:y=\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitOut(t, e.repo, "add", "-A")
+		gitOut(t, e.repo, "-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-q", "-m", "modules")
+	}
+	sum("v1.0.0")
+	withTasks(t, e, "[task.test]\nargv = [\"go\", \"test\", \"./...\"]\nmodules = \"cache\"\n")
+	call := func(tool string) {
+		t.Helper()
+		if out, errs, code := runCLI("call", "--write", "--root", e.repo, tool, "{}"); code != 0 {
+			t.Fatal(out, errs)
+		}
+	}
+	call("start_session")
+	c, out := ttyConsole("y\n")
+	if code := cmdTasks(c, []string{"accept", "--root", e.repo}); code != 0 {
+		t.Fatal(out)
+	}
+	// approve asks for a run, answers yes, and uses the approval up.
+	approve := func(op string, options ...string) string {
+		t.Helper()
+		c, _ := ttyConsole("")
+		p, err := openPlace(t.Context(), c, &session{Root: e.repo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.close()
+		info, err := p.ss.Current(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := (&jobs.Runner{Store: p.store, Sessions: p.ss}).Request(t.Context(), jobs.Ask{Session: info.SessionID, Checkpoint: info.Head, Operation: op, Task: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := j.Receipt(); strings.Contains(r, "example.test") {
+			t.Errorf("ChatGPT is told the module:\n%s", r)
+		}
+		c, out := ttyConsole("y\n")
+		if code := cmdApprove(c, append([]string{"--root", e.repo}, options...)); code != 0 {
+			t.Fatal(out)
+		}
+		claim, err := p.store.Spend(j.Session, j.ID, j.Action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim.Close()
+		return out.String()
+	}
+	const number = "1 module(s) from your module cache, private ones too"
+	for _, step := range []struct {
+		say, not string
+		got      string
+	}{
+		{"all of them are new", "example.test", approve("first")},
+		{"None is new since", "v1.1.0", approve("same", "--full")},
+	} {
+		if !strings.Contains(step.got, step.say) || !strings.Contains(step.got, number) || strings.Contains(step.got, step.not) {
+			t.Errorf("want %q and not %q:\n%s", step.say, step.not, step.got)
+		}
+	}
+	sum("v1.1.0")
+	call("update_session")
+	if got := approve("updated"); !strings.Contains(got, number) || !strings.Contains(got, "New since") || !strings.Contains(got, "example.test/private v1.1.0") {
+		t.Errorf("the new module is not named:\n%s", got)
+	}
+}
