@@ -76,8 +76,9 @@ type ProjectOptions struct {
 	// With Pinned, a projection is refused when the session changed one that
 	// is not itself pinned.
 	Guarded []string
-	// ModuleVendor guards the vendor directory of every Go module, the one
-	// beside a go.mod, as Guarded guards its patterns.
+	// ModuleVendor guards the vendor directory of every Go module and
+	// workspace, the one beside a go.mod or a go.work, as Guarded guards its
+	// patterns.
 	ModuleVendor bool
 }
 
@@ -378,7 +379,8 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest st
 			}
 		}
 		owners = byPath(was)
-		// A vendor directory beside a go.mod, the session's or the owner's.
+		// A vendor directory beside a go.mod or a go.work, the session's or
+		// the owner's: a module's, or a workspace's.
 		vendored := func(rel string) bool {
 			for i := 0; moduleVendor; {
 				j := strings.Index(rel[i:], "vendor/")
@@ -387,12 +389,13 @@ func (r *Repo) project(ctx context.Context, pol *Policy, commit, base, latest st
 				}
 				at := i + j
 				if at == 0 || rel[at-1] == '/' {
-					mod := rel[:at] + "go.mod"
-					if _, ok := now[mod]; ok {
-						return true
-					}
-					if _, ok := owners[mod]; ok {
-						return true
+					for _, name := range []string{"go.mod", "go.work"} {
+						if _, ok := now[rel[:at]+name]; ok {
+							return true
+						}
+						if _, ok := owners[rel[:at]+name]; ok {
+							return true
+						}
 					}
 				}
 				i = at + 1
