@@ -309,3 +309,25 @@ func TestNewModules(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A task whose modules cannot be prepared is refused with the reason, not
+// with a panic.
+func TestModulesThatCannotBePrepared(t *testing.T) {
+	need(t)
+	cache := t.TempDir()
+	t.Setenv("GOMODCACHE", cache)
+	p := modulesProject(t, cache)
+	p.git("rm", "-q", "go.sum")
+	p.git("commit", "-q", "-m", "no go.sum")
+	if _, err := p.Sessions.Update(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	info, err := p.Sessions.Current(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.info = info
+	if _, err := p.Request(t.Context(), p.ask("test")); err == nil || !strings.Contains(err.Error(), "has no go.sum") {
+		t.Errorf("%v", err)
+	}
+}

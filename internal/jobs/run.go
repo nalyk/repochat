@@ -181,11 +181,11 @@ func (r *Runner) build(ctx context.Context, ask Ask, work string) (_ *Action, _ 
 		return nil, nil, nil, release, err
 	}
 	if task.Modules {
-		var entry []string
-		entry, modules, release, err = r.modules(ctx, ask.Session)
+		entry, names, held, err := r.modules(ctx, ask.Session)
 		if err != nil {
 			return nil, nil, nil, release, err
 		}
+		modules, release = names, held // only a lock that was taken
 		t.withModules(entry)
 	}
 	argv[0] = t.program
